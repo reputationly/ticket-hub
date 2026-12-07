@@ -17,7 +17,7 @@ const Mask = "********"
 var secretKeys = map[string]bool{"access_key_id": true, "access_key_secret": true, "password": true, "webhook": true, "secret": true}
 var fields = map[string][]string{
 	"sms_aliyun": {"access_key_id", "access_key_secret", "sign_name", "template_code", "template_params"},
-	"email":      {"host", "port", "username", "password", "from", "tls", "html_template"},
+	"email":      {"host", "port", "username", "password", "from", "tls", "auth", "html_template"},
 	"wecom_bot":  {"webhook"}, "feishu_bot": {"webhook", "secret"}, "inapp": {},
 }
 
@@ -120,7 +120,7 @@ func Prepare(cipher *crypto.Cipher, ch model.Channel, old *model.Channel) (model
 			}
 		}
 	}
-	required := map[string][]string{"sms_aliyun": {"access_key_id", "access_key_secret", "sign_name", "template_code"}, "email": {"host", "port", "from", "tls"}, "wecom_bot": {"webhook"}, "feishu_bot": {"webhook"}}
+	required := map[string][]string{"sms_aliyun": {"access_key_id", "access_key_secret", "sign_name", "template_code"}, "email": {"host", "port"}, "wecom_bot": {"webhook"}, "feishu_bot": {"webhook"}}
 	for _, key := range required[ch.Type] {
 		if Text(cfg, key) == "" {
 			return ch, fmt.Errorf("缺少渠道配置：%s", key)
@@ -140,13 +140,25 @@ func Prepare(cipher *crypto.Cipher, ch model.Channel, old *model.Channel) (model
 		if strings.ContainsAny(Text(cfg, "host"), "\r\n/ ") {
 			return ch, errors.New("SMTP 主机不正确")
 		}
-		if _, e = mail.ParseAddress(Text(cfg, "from")); e != nil {
-			return ch, errors.New("发件人格式错误")
+		from, user := Text(cfg, "from"), Text(cfg, "username")
+		if strings.TrimSpace(from) == "" && strings.TrimSpace(user) == "" {
+			return ch, errors.New("缺少渠道配置：from")
 		}
-		switch Text(cfg, "tls") {
-		case "ssl", "starttls", "none":
+		if from != "" {
+			if _, e = mail.ParseAddress(from); e != nil {
+				return ch, errors.New("发件人格式错误")
+			}
+		}
+		// 加密方式留空时按端口推断（465 隐式 SSL，其余 STARTTLS），便于换服务商时少填一项。
+		switch strings.ToLower(Text(cfg, "tls")) {
+		case "", "ssl", "starttls", "none":
 		default:
 			return ch, errors.New("SMTP TLS 模式错误")
+		}
+		switch strings.ToLower(Text(cfg, "auth")) {
+		case "", "auto", "plain", "login":
+		default:
+			return ch, errors.New("SMTP 认证模式错误")
 		}
 	}
 	for key := range secretKeys {

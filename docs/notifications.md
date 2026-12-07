@@ -43,12 +43,12 @@
 | type | config |
 | --- | --- |
 | `sms_aliyun` | `access_key_id/access_key_secret/sign_name/template_code/template_params`，映射如 `{"name":"title","state":"status"}` |
-| `email` | `host/port/username/password/from/tls/html_template`；tls 为 `ssl/starttls/none`，HTML 模板使用 `.Title/.Content/.TicketID` 等 Delivery 字段并自动 HTML 转义 |
+| `email` | `host/port/username/password/from/tls/auth/html_template`；tls 为 `ssl/starttls/none`（留空按端口推断），auth 为 `auto/plain/login`（网易等只支持 AUTH LOGIN），`from` 留空回落 `username`；HTML 模板使用 `.Title/.Content/.TicketID` 等 Delivery 字段并自动 HTML 转义。详见 [邮箱与 SMTP 配置](smtp.md) |
 | `wecom_bot` | `webhook`，Markdown 正文；手机号 @ 使用补充 text 消息的 `mentioned_mobile_list`（企微 Markdown 不支持此字段），两条请求都计入限额 |
 | `feishu_bot` | `webhook/secret`，交互卡片；有 open_id 时 @，无标识时显示名字文本；可选 HMAC-SHA256 签名 |
 | `inapp` | `{}`，DB 持久消息与 cache Pub/Sub |
 
-短信映射可用字段：`title/status/kind/site/upstream_id/node/assignee/priority/event/link`。阿里云使用官方 Tea SDK v4；机器人和 SDK 的 HTTP client/base URL 通过 `sender.Options` 注入，仅供本地桩测试，不向 API 暴露任意 endpoint。SMTP 支持三种 TLS 模式，生产不要使用 none 传输凭据。
+短信映射可用字段：`title/status/kind/site/upstream_id/node/assignee/priority/event/link`。阿里云使用官方 Tea SDK v4；机器人和 SDK 的 HTTP client/base URL 通过 `sender.Options` 注入，仅供本地桩测试，不向 API 暴露任意 endpoint。SMTP 支持三种 TLS 模式与 PLAIN/LOGIN 两种认证，生产不要使用 none 传输凭据。
 
 ## 队列与可靠性
 
