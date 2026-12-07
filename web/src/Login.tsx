@@ -67,9 +67,11 @@ export function Login({
       </section>
       <section className="login-form">
         <div className="login-box">
-          {site.logo_url && (
-            <img src={site.logo_url} className="login-logo" alt="站点标志" />
-          )}
+          <img
+            src={site.logo_url || "/logo.png"}
+            className="login-logo"
+            alt="站点标志"
+          />
           <span className="eyebrow">欢迎回来</span>
           <h2>登录{site.site_name}</h2>
           <p className="muted">使用您的工作账号进入工作空间</p>

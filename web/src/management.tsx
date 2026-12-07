@@ -34,6 +34,7 @@ import {
   type Data,
   type Page,
   type Settings,
+  type SystemInfo,
   type Ticket,
 } from "./api";
 import { Blank, Failure, PageHead, Refresh, Status, useMobile } from "./common";
@@ -254,6 +255,74 @@ export function AdminMenu() {
     </>
   );
 }
+function SystemPanel() {
+  const [info, setInfo] = useState<SystemInfo | null>(null);
+  const [upgrading, setUpgrading] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api<SystemInfo>("/admin/system")
+      .then((v) => {
+        if (active) setInfo(v);
+      })
+      .catch(() => {
+        if (active) setInfo(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const upgrade = async () => {
+    setUpgrading(true);
+    try {
+      await api("/admin/system/update", "POST", {});
+      message.success("升级指令已下发，约 60 秒后页面会自动刷新");
+      window.setTimeout(() => window.location.reload(), 60_000);
+    } catch (e) {
+      message.error(errorText(e));
+    } finally {
+      setUpgrading(false);
+    }
+  };
+  const confirmUpgrade = () => {
+    Modal.confirm({
+      title: "立即升级到最新镜像？",
+      content:
+        "系统会从镜像仓库拉取最新版本并重启应用容器，期间约 30-60 秒不可用。数据库结构会在启动时自动迁移。",
+      okText: "开始升级",
+      cancelText: "取消",
+      onOk: upgrade,
+    });
+  };
+  return (
+    <Card className="form-card" title="系统信息与在线升级">
+      <div className="form-grid">
+        <div>
+          <div className="field-label">当前版本</div>
+          <div>{info?.version || "-"}</div>
+        </div>
+        <div>
+          <div className="field-label">运行镜像</div>
+          <div>{info?.image || "-"}</div>
+        </div>
+      </div>
+      <Space style={{ marginTop: 16 }} wrap>
+        {info?.update_ready ? (
+          <Button type="primary" loading={upgrading} onClick={confirmUpgrade}>
+            检查并升级到最新镜像
+          </Button>
+        ) : (
+          <Alert
+            type="info"
+            showIcon
+            message="在线升级未启用"
+            description={info?.update_reason || "正在读取系统信息…"}
+          />
+        )}
+      </Space>
+    </Card>
+  );
+}
+
 export function SiteSettings() {
   const { reloadSite } = useHub();
   const [form] = Form.useForm();
@@ -286,6 +355,7 @@ export function SiteSettings() {
         title="站点设置"
         description="管理站点品牌、访问地址和登录会话。"
       />
+      <SystemPanel />
       <Card className="form-card" title="基础配置">
         <Failure error={error} retry={() => setReload((v) => v + 1)} />
         {loading ? (
@@ -365,6 +435,8 @@ export function ResourcePage({ resource: r }: { resource: Resource }) {
   const [preview, setPreview] = useState("");
   const [aux, setAux] = useState<{ type: string; row: Data } | null>(null);
   const [auxBusy, setAuxBusy] = useState(false);
+  // 账号密码型平台的图形验证码（data URI），手填弹窗里展示
+  const [captcha, setCaptcha] = useState("");
   const [lookups, setLookups] = useState<Lookups>({});
   const [form] = Form.useForm();
   const [auxForm] = Form.useForm();
@@ -535,6 +607,12 @@ export function ResourcePage({ resource: r }: { resource: Resource }) {
           }
         : {},
     );
+    setCaptcha("");
+    if (type === "manual" && row.type === "password") {
+      api<{ image: string }>(`${r.endpoint}/${row.id}/captcha`)
+        .then((v) => setCaptcha(v.image))
+        .catch(() => setCaptcha(""));
+    }
     setAux({ type, row });
   };
   const actions = (row: Data): ReactNode => (
@@ -943,10 +1021,29 @@ export function ResourcePage({ resource: r }: { resource: Resource }) {
           ) : aux?.type === "manual" ? (
             <>
               <Alert
-                message="请先发起自动登录，再填入收到的验证码。"
+                message={
+                  aux?.row.type === "password"
+                    ? "请先点「自动登录」，把下图字符填进来完成登录。"
+                    : "请先发起自动登录，再填入收到的验证码。"
+                }
                 type="info"
                 showIcon
               />
+              {captcha && (
+                <div style={{ marginBottom: 12 }}>
+                  <img
+                    src={captcha}
+                    alt="图形验证码"
+                    style={{
+                      width: 240,
+                      height: 60,
+                      border: "1px solid #e3e8ee",
+                      borderRadius: 6,
+                      imageRendering: "pixelated",
+                    }}
+                  />
+                </div>
+              )}
               <Form.Item
                 name="code"
                 label="验证码"
