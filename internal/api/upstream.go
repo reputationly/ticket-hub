@@ -34,6 +34,7 @@ func (s *Server) upstreamRoutes(admin *gin.RouterGroup) {
 	admin.DELETE("/upstream/:id", s.deleteUpstream)
 	admin.POST("/upstream/:id/login", s.loginUpstream)
 	admin.POST("/upstream/:id/manual-code", s.manualCode)
+	admin.GET("/upstream/:id/captcha", s.upstreamCaptcha)
 	admin.GET("/upstream/:id/status", s.getUpstream)
 	admin.GET("/collectors", s.collectors)
 	admin.PUT("/collectors/:kind", s.putCollector)
@@ -180,13 +181,33 @@ func (s *Server) deleteRecord(c *gin.Context, row any, action string) {
 	}
 	ok(c, nil)
 }
+
+// hideUpstream 抹掉平台密码，接口只回显打码值。
+func hideUpstream(a model.UpstreamAccount) model.UpstreamAccount {
+	if a.Password != "" {
+		a.Password = sender.Mask
+	}
+	if a.CaptchaAPIKey != "" {
+		a.CaptchaAPIKey = sender.Mask
+	}
+	return a
+}
+
 func (s *Server) upstreamAccounts(c *gin.Context) {
-	pageResult[model.UpstreamAccount](c, s.db.WithContext(c.Request.Context()).Model(&model.UpstreamAccount{}))
+	var rows []model.UpstreamAccount
+	if e := s.db.WithContext(c.Request.Context()).Order("id DESC").Find(&rows).Error; e != nil {
+		internal(c)
+		return
+	}
+	for i := range rows {
+		rows[i] = hideUpstream(rows[i])
+	}
+	ok(c, gin.H{"items": rows})
 }
 func (s *Server) getUpstream(c *gin.Context) {
 	a, found := record[model.UpstreamAccount](s, c)
 	if found {
-		ok(c, a)
+		ok(c, hideUpstream(a))
 	}
 }
 func (s *Server) createUpstream(c *gin.Context) { s.saveUpstream(c, nil) }
@@ -216,11 +237,86 @@ func (s *Server) saveUpstream(c *gin.Context, old *model.UpstreamAccount) {
 		fail(c, 400, "invalid_request", e.Error())
 		return
 	}
-	if req.Type == "dora" {
-		for _, raw := range []string{req.IAMBase, req.BusinessBase, req.CheckURL} {
+	if req.Type == "password" {
+		// 账号密码型平台：平台地址必填；业务地址留空时与平台地址一致。
+		for _, raw := range []string{req.IAMBase} {
 			u, e := url.Parse(raw)
 			if e != nil || u.Host == "" || u.User != nil || u.Scheme != "http" && u.Scheme != "https" {
-				fail(c, 400, "invalid_request", "Dora IAM、业务和保活 URL 必须明确配置")
+				fail(c, 400, "invalid_request", "平台地址必须是有效的 http(s) URL")
+				return
+			}
+		}
+		req.BusinessBase = strings.TrimSpace(req.BusinessBase)
+		if req.BusinessBase == "" {
+			req.BusinessBase = req.IAMBase
+		}
+		if strings.TrimSpace(req.Username) == "" {
+			fail(c, 400, "invalid_request", "请填写平台账号")
+			return
+		}
+		// 密码与打码值/空值语义同渠道密钥：******** 或留空表示沿用旧密码。
+		switch {
+		case req.Password == sender.Mask:
+			if old == nil {
+				fail(c, 400, "invalid_request", "新密码不能使用打码值")
+				return
+			}
+			req.Password = old.Password
+		case req.Password == "" && old != nil:
+			req.Password = old.Password
+		case req.Password == "":
+			fail(c, 400, "invalid_request", "请填写平台密码")
+			return
+		default:
+			cipher, e := crypto.New(s.config.Secret)
+			if e != nil {
+				internal(c)
+				return
+			}
+			encrypted, e := cipher.Encrypt(req.Password)
+			if e != nil {
+				internal(c)
+				return
+			}
+			req.Password = encrypted
+		}
+		// 验证码识别用的 API Key 同样按「打码值/空值保留原值」处理；三者填齐才启用自动识别。
+		switch {
+		case req.CaptchaAPIKey == sender.Mask:
+			if old == nil {
+				fail(c, 400, "invalid_request", "识别密钥不能使用打码值")
+				return
+			}
+			req.CaptchaAPIKey = old.CaptchaAPIKey
+		case req.CaptchaAPIKey == "" && old != nil:
+			req.CaptchaAPIKey = old.CaptchaAPIKey
+		case req.CaptchaAPIKey != "":
+			cipher, e := crypto.New(s.config.Secret)
+			if e != nil {
+				internal(c)
+				return
+			}
+			encrypted, e := cipher.Encrypt(req.CaptchaAPIKey)
+			if e != nil {
+				internal(c)
+				return
+			}
+			req.CaptchaAPIKey = encrypted
+		}
+	}
+	if req.Type == "dora" {
+		for _, raw := range []string{req.IAMBase, req.BusinessBase} {
+			u, e := url.Parse(raw)
+			if e != nil || u.Host == "" || u.User != nil || u.Scheme != "http" && u.Scheme != "https" {
+				fail(c, 400, "invalid_request", "Dora 的 IAM 地址与业务地址必须是有效的 http(s) URL")
+				return
+			}
+		}
+		// 保活地址可留空：留空时用业务地址的工单列表接口探活（未登录返回 401，能可靠区分在线/过期）。
+		if req.CheckURL != "" {
+			u, e := url.Parse(req.CheckURL)
+			if e != nil || u.Host == "" || u.User != nil || u.Scheme != "http" && u.Scheme != "https" {
+				fail(c, 400, "invalid_request", "只读保活 URL 不是有效的 http(s) 地址")
 				return
 			}
 		}
@@ -266,7 +362,7 @@ func (s *Server) saveUpstream(c *gin.Context, old *model.UpstreamAccount) {
 		fail(c, 503, "unavailable", "账号已保存，Cookie 缓存失效失败")
 		return
 	}
-	ok(c, req)
+	ok(c, hideUpstream(req))
 }
 func (s *Server) deleteUpstream(c *gin.Context) {
 	a, found := record[model.UpstreamAccount](s, c)
@@ -312,6 +408,21 @@ func (s *Server) loginUpstream(c *gin.Context) {
 	}
 	s.getUpstream(c)
 }
+
+// upstreamCaptcha 返回账号密码型平台当前的图形验证码（data URI），供管理员登录时辨认。
+func (s *Server) upstreamCaptcha(c *gin.Context) {
+	a, found := record[model.UpstreamAccount](s, c)
+	if !found {
+		return
+	}
+	img, okImg := upstream.Captcha(a.ID)
+	if !okImg {
+		fail(c, 404, "not_found", "当前没有待输入的图形验证码，请先点「自动登录」")
+		return
+	}
+	ok(c, gin.H{"image": img})
+}
+
 func (s *Server) manualCode(c *gin.Context) {
 	a, found := record[model.UpstreamAccount](s, c)
 	if !found {

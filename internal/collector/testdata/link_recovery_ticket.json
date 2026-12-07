@@ -1,0 +1,103 @@
+{
+  "code": 0,
+  "msg": "Success",
+  "data": {
+    "id": 638033,
+    "source": "manual",
+    "state": 3,
+    "cur_node_name_cn": "",
+    "cur_node_name_en": "",
+    "creator": "sample.user",
+    "duty_man": "sample.user",
+    "ctime": "2026-11-06T14:58:23",
+    "mtime": "2026-11-12T17:03:51",
+    "ticket_type_id": { "id": 5 },
+    "category": "network_recovery",
+    "subcategory": "network_recovery",
+    "name": "link_recovery",
+    "custom_data": {
+      "id": 245737,
+      "a_device": "IDC-SAMPLE-01_2_101-A-01-04.S1-0-0",
+      "a_port": "Ethernet42/1",
+      "a_role": "s1",
+      "a_idc": "IDC-SAMPLE-01",
+      "z_device": "IDC-SAMPLE-01_2_101-A-02-04.S2-0-0",
+      "z_port": "800GE1/0/2:1",
+      "z_role": "s2",
+      "z_idc": "IDC-SAMPLE-01",
+      "otn_info": "",
+      "flow_state": 3,
+      "alarm_type": "",
+      "alarm_id": 0,
+      "alarm_timestamp": null,
+      "ticket_center_id": 638033,
+      "fault_phenomenon": { "zh": "未发现异常", "en": "Abnormalities not found" },
+      "fault_action": "link_recovery-fault_action_clean",
+      "fault_reason": "link_recovery-fault_reason_surface_dirty",
+      "fault_remark": "",
+      "ticket_note": "IDC-SAMPLE-01_2_101-A-01-04.S1-0-0:Ethernet42/1<>IDC-SAMPLE-01_2_101-A-02-04.S2-0-0:800GE1/0/2:1",
+      "event_id": 0,
+      "event_title": "",
+      "a_dct": "黄志杨",
+      "z_dct": "",
+      "link_type": "TCP_LINK",
+      "ctime": "2026-11-06T14:58:24",
+      "mtime": "2026-11-12T17:03:43",
+      "a_otn": "",
+      "z_otn": "",
+      "idc_do": { "items": [], "count": 1 },
+      "dora_url": "https://idc-service.bytedance.com/ics-ibn/link-recovery-ticket/3826377476",
+      "sfp_suggestion": { "zh": "", "en": "" },
+      "show_summary_btn": false
+    },
+    "xflow_instance": {
+      "flows": [913595, 913598],
+      "nodes": [
+        {
+          "instance_node_id": 60888723780,
+          "process_node_id": 763622,
+          "node_name_cn": "Z 机房接单",
+          "node_name_en": "Z-end DCT received",
+          "state": "ready",
+          "mtime": "2026-11-06T14:58:25.260386+08:00"
+        },
+        {
+          "instance_node_id": 60888723140,
+          "process_node_id": 763612,
+          "node_name_cn": "A 机房处理",
+          "node_name_en": "A-end DCT handled",
+          "state": "approved",
+          "mtime": "2026-11-12T15:55:23.225397+08:00"
+        },
+        {
+          "instance_node_id": 60888722948,
+          "process_node_id": 763609,
+          "node_name_cn": "结束",
+          "node_name_en": "End",
+          "state": "finished",
+          "mtime": "2026-11-12T17:03:46.038007+08:00"
+        }
+      ]
+    },
+    "xflow_ins": {
+      "id": 571761,
+      "xflow_ticket_id": 3826377476,
+      "ctime": "2026-11-06T14:58:25",
+      "mtime": "2026-11-12T17:03:51"
+    },
+    "ticket_journals": [
+      {
+        "id": 7119320,
+        "date": "2026-11-06T14:58:25",
+        "operator": "sample.user",
+        "description": { "zh": "创建工单「链路故障自愈」", "en": "create ticket \"Link failure recovery\"" }
+      },
+      {
+        "id": 7193933,
+        "date": "2026-11-12T15:49:17",
+        "operator": "wangshuai.0624",
+        "description": { "zh": "在节点「故障诊断」，人工执行「自动执行」，节点已完成", "en": "execute execute automatically manually on the node of \"Fault diagnosis\", and the node finished" }
+      }
+    ]
+  }
+}
