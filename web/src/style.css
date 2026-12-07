@@ -16,7 +16,7 @@ body {
   font-size: 14px;
 }
 a {
-  color: #155e55;
+  color: #116a9b;
   text-decoration: none;
 }
 button,
@@ -120,7 +120,7 @@ p {
 .brand-symbol {
   display: grid;
   place-items: center;
-  background: #155e55;
+  background: #116a9b;
   color: white;
   border-radius: 10px;
   width: 38px;
@@ -387,7 +387,7 @@ p {
   color: #304f3d;
 }
 .ticket-title:hover {
-  color: #155e55;
+  color: #116a9b;
   text-decoration: underline;
 }
 .kind-tag {
@@ -1087,7 +1087,7 @@ pre {
     font-size: 20px;
   }
   .bottom-tabs a.active {
-    color: #155e55;
+    color: #116a9b;
     font-weight: 600;
   }
   .desktop-footer {
@@ -1316,4 +1316,11 @@ pre {
     max-width: calc(100vw - 24px);
     overflow: auto;
   }
+}
+
+/* 系统信息面板：只读字段的标题 */
+.field-label {
+  color: #5b6b7a;
+  font-size: 12px;
+  margin-bottom: 4px;
 }

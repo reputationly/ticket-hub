@@ -65,6 +65,11 @@ const tls: Option[] = [
   { value: "starttls", label: "STARTTLS" },
   { value: "none", label: "不加密（仅测试）" },
 ];
+const smtpAuth: Option[] = [
+  { value: "auto", label: "自动（按服务端能力）" },
+  { value: "login", label: "强制使用 AUTH LOGIN" },
+  { value: "plain", label: "强制使用 AUTH PLAIN" },
+];
 const personal = Object.entries(channelNames)
   .filter(([key]) => ["inapp", "email", "sms_aliyun"].includes(key))
   .map(([value, label]) => ({ value, label }));
@@ -155,7 +160,7 @@ const channelFields: Field[] = [
   {
     name: "config.from",
     label: "发件人",
-    required: true,
+    hint: "留空则使用 SMTP 用户名；多数服务商要求两者是同一地址",
     show: (d) => d.type === "email",
   },
   {
@@ -164,6 +169,14 @@ const channelFields: Field[] = [
     type: "select",
     options: tls,
     required: true,
+    show: (d) => d.type === "email",
+  },
+  {
+    name: "config.auth",
+    label: "认证方式",
+    type: "select",
+    options: smtpAuth,
+    hint: "网易/Exchange 等只支持 AUTH LOGIN 时选「强制使用 AUTH LOGIN」，或保留自动",
     show: (d) => d.type === "email",
   },
   {
@@ -228,6 +241,8 @@ export const resources: Resource[] = [
       { key: "phone", label: "手机号" },
       { key: "email", label: "邮箱" },
       { key: "enabled", label: "启用", format: "bool" },
+      { key: "last_login_at", label: "最后登录", format: "time" },
+      { key: "last_login_ip", label: "登录来源 IP" },
     ],
     filters: [
       { name: "username", label: "用户名" },
@@ -324,11 +339,50 @@ export const resources: Resource[] = [
         type: "select",
         required: true,
         options: [
-          { value: "dora", label: "Dora（待抓包确认）" },
+          { value: "dora", label: "Dora（邮箱验证码）" },
+          { value: "password", label: "账号密码（Bullbat 等）" },
           { value: "mock", label: "Mock（仅开发模式）" },
         ],
       },
-      { name: "email", label: "登录邮箱", required: true },
+      {
+        name: "email",
+        label: "登录邮箱",
+        required: true,
+        show: (d) => d.type === "dora",
+      },
+      {
+        name: "username",
+        label: "平台账号",
+        required: true,
+        show: (d) => d.type === "password",
+      },
+      {
+        name: "password",
+        label: "平台密码",
+        type: "password",
+        hint: "编辑时 ******** 表示保留原密码",
+        required: true,
+        show: (d) => d.type === "password",
+      },
+      {
+        name: "captcha_api_base",
+        label: "验证码识别 API 地址",
+        hint: "OpenAI 兼容地址，如 https://api.deepseek.com/v1；留空则登录时人工输入验证码",
+        show: (d) => d.type === "password",
+      },
+      {
+        name: "captcha_api_key",
+        label: "验证码识别 API Key",
+        type: "password",
+        hint: "编辑时 ******** 表示保留原值",
+        show: (d) => d.type === "password",
+      },
+      {
+        name: "captcha_model",
+        label: "验证码识别模型",
+        hint: "如 deepseek-v4-1-flash；三项都填才启用自动识别",
+        show: (d) => d.type === "password",
+      },
       {
         name: "mail_account_id",
         label: "关联 IMAP 账号",
@@ -354,21 +408,22 @@ export const resources: Resource[] = [
       },
       {
         name: "iam_base",
-        label: "IAM Base URL",
-        show: (d) => d.type === "dora",
+        label: "IAM / 平台 Base URL",
+        hint: "Dora 填 https://dora.iam.bytedance.com；Bullbat 填 http://45.78.209.86:65301",
+        show: (d) => ["dora", "password"].includes(d.type),
         required: true,
       },
       {
         name: "business_base",
         label: "业务 Base URL",
-        show: (d) => d.type === "dora",
-        required: true,
+        hint: "Dora 必填；Bullbat 留空即可（与上面地址相同）",
+        show: (d) => ["dora", "password"].includes(d.type),
       },
       {
         name: "check_url",
         label: "只读保活 URL",
+        hint: "留空则自动用业务地址的工单列表接口探活（未登录返回 401）",
         show: (d) => d.type === "dora",
-        required: true,
       },
       {
         name: "account_type",
@@ -658,11 +713,17 @@ export const resources: Resource[] = [
     fields: [],
     columns: [
       { key: "id", label: "记录 ID" },
-      { key: "user_id", label: "操作者 ID" },
+      { key: "username", label: "账号" },
       { key: "action", label: "操作" },
-      { key: "target", label: "对象" },
+      { key: "target", label: "对象/原因" },
       { key: "ip", label: "来源 IP" },
+      { key: "user_agent", label: "客户端" },
       { key: "created_at", label: "时间", format: "time" },
+    ],
+    filters: [
+      { name: "username", label: "账号" },
+      { name: "action", label: "操作" },
+      { name: "ip", label: "来源 IP" },
     ],
   },
 ];

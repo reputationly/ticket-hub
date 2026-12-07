@@ -75,7 +75,7 @@ function Application() {
   const [ready, setReady] = useState(false);
   const [site, setSite] = useState<Settings>({
     site_name: "工单中心",
-    logo_url: "",
+    logo_url: "/logo.png",
   });
   const [catalog, setCatalog] = useState<Catalog>({
     kinds: [],
@@ -427,17 +427,22 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       locale={zhCN}
       theme={{
         token: {
-          colorPrimary: "#155e55",
-          colorInfo: "#155e55",
-          colorBgLayout: "#f6f7f9",
+          // 品牌配色取自公司 logo：蓝 #116a9b / 绿 #8ec31f / 白 / 近黑
+          colorPrimary: "#116a9b",
+          colorInfo: "#116a9b",
+          colorLink: "#116a9b",
+          colorSuccess: "#6aa800",
+          colorText: "#1a1a1a",
+          colorBgLayout: "#f7f8fa",
+          colorBorder: "#e3e8ee",
           borderRadius: 8,
           fontFamily:
             'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
         },
         components: {
           Button: { controlHeight: 36 },
-          Table: { headerBg: "#f8faf9", headerColor: "#66756d" },
-          Menu: { itemSelectedBg: "#eaf2ed", itemSelectedColor: "#155e55" },
+          Table: { headerBg: "#f4f7fa", headerColor: "#5b6b7a" },
+          Menu: { itemSelectedBg: "#e8f1f7", itemSelectedColor: "#116a9b" },
         },
       }}
     >

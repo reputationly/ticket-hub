@@ -57,6 +57,14 @@ export interface Settings {
   public_url?: string;
   session_hours?: number;
 }
+export interface SystemInfo {
+  version: string;
+  image: string;
+  update_mode: "watchtower" | "manual";
+  update_ready: boolean;
+  update_reason?: string;
+  server_time: string;
+}
 export interface Ticket {
   id: number;
   kind: string;
