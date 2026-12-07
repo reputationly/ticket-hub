@@ -72,7 +72,16 @@ func NewWithUpstream(d *gorm.DB, store cache.Cache, cfg config.Config, notify *n
 		}
 	}
 	r := gin.New()
-	_ = r.SetTrustedProxies(nil)
+	// 只信任真正的入口：本机回环（裸机部署的 Caddy/Nginx）与 Docker 私有网段
+	// （容器部署时请求从 docker 网关进来）。信任后 c.ClientIP() 才读 X-Forwarded-For，
+	// 否则审计里的 IP 会变成 127.0.0.1 / 172.x 网关地址。
+	proxies := s.config.TrustedProxies
+	if len(proxies) == 0 {
+		proxies = []string{"127.0.0.1", "::1", "172.16.0.0/12", "192.168.0.0/16", "10.0.0.0/8"}
+	}
+	if e := r.SetTrustedProxies(proxies); e != nil {
+		slog.Warn("信任代理配置失败，审计 IP 可能不准", "error", e)
+	}
 	r.Use(func(c *gin.Context) {
 		start := time.Now()
 		c.Next()
@@ -144,6 +153,8 @@ func NewWithUpstream(d *gorm.DB, store cache.Cache, cfg config.Config, notify *n
 	admin.GET("/settings", s.getSettings)
 	admin.PUT("/settings", s.putSettings)
 	admin.GET("/audit-logs", s.auditLogs)
+	admin.GET("/system", s.systemInfo)
+	admin.POST("/system/update", s.systemUpdate)
 	s.notificationRoutes(secured, admin)
 	s.upstreamRoutes(admin)
 	r.NoRoute(func(c *gin.Context) {
@@ -231,6 +242,18 @@ func (s *Server) findUser(c *gin.Context) (model.User, bool) {
 	}
 	return u, true
 }
+
+// auditEntry 统一补齐来源信息；User-Agent 截断，避免超长头把行写坏。
+func auditEntry(c *gin.Context, userID uint, username, action, target string) model.AuditLog {
+	ua := []rune(strings.TrimSpace(c.Request.UserAgent()))
+	if len(ua) > 250 {
+		ua = ua[:250]
+	}
+	return model.AuditLog{UserID: userID, Username: username, Action: action, Target: target, IP: c.ClientIP(), UserAgent: string(ua)}
+}
+
 func audit(tx *gorm.DB, c *gin.Context, action, target string) error {
-	return tx.Create(&model.AuditLog{UserID: currentUser(c).ID, Action: action, Target: target, IP: c.ClientIP()}).Error
+	u := currentUser(c)
+	row := auditEntry(c, u.ID, u.Username, action, target)
+	return tx.Create(&row).Error
 }

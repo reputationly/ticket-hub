@@ -62,3 +62,84 @@ jobs:
           context: .
           push: false
           tags: ticket-hub:ci
+  publish:
+    name: 推送镜像（Docker Hub 或火山 SWR）
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    # 只在主线或 v* 标签推送，且需仓库变量 IMAGE_PUSH=true；凭据走仓库 Secrets。
+    # 未配置时该任务整段跳过，PR 与普通分支只做上面的构建校验。
+    if: >-
+      github.event_name == 'push' &&
+      vars.IMAGE_PUSH == 'true' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+      - name: 解析镜像地址
+        id: images
+        env:
+          DOCKERHUB_IMAGE: ${{ vars.IMAGE_NAME }}
+          ACR_IMAGE: ${{ vars.ACR_IMAGE }}
+        run: |
+          set -euo pipefail
+          # 至少配一个目标仓库；两个都配就同时推（与 new-api 的做法一致）
+          if [ -z "${DOCKERHUB_IMAGE:-}" ] && [ -z "${ACR_IMAGE:-}" ]; then
+            echo "请至少设置仓库变量 IMAGE_NAME（Docker Hub）或 ACR_IMAGE（阿里云 ACR）" >&2
+            exit 1
+          fi
+          {
+            [ -n "${DOCKERHUB_IMAGE:-}" ] && echo "$DOCKERHUB_IMAGE"
+            [ -n "${ACR_IMAGE:-}" ] && echo "$ACR_IMAGE"
+          } | grep -v '^$' > /tmp/images.txt
+          {
+            echo "list<<IMAGES_EOF"
+            cat /tmp/images.txt
+            echo "IMAGES_EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "IMAGE=$(head -1 /tmp/images.txt)" >> "$GITHUB_ENV"
+          cat /tmp/images.txt
+      - name: 登录 Docker Hub
+        if: vars.IMAGE_NAME != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: 登录阿里云 ACR
+        if: vars.ACR_IMAGE != ''
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.images.outputs.list }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: .
+          push: true
+          # 页面「系统信息」展示的版本号
+          build-args: VERSION=${{ github.ref_name }}
+          # 部署机是 Kylin V10 aarch64（华为/飞腾 ARM），本地开发是 Apple Silicon，
+          # 所以统一出双架构清单，避免拉到 amd64 镜像在 ARM 机器上 Exec format error。
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: 输出镜像摘要
+        run: |
+          echo "镜像：${{ env.IMAGE }}"
+          echo "标签：${{ steps.meta.outputs.tags }}"
+          echo "摘要：${{ steps.build.outputs.digest }}"

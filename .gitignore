@@ -11,3 +11,4 @@
 /web/*.tsbuildinfo
 /web/dist/*
 !/web/dist/placeholder.txt
+/.gocache/

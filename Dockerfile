@@ -7,12 +7,17 @@ COPY web/ ./
 RUN pnpm build
 
 FROM docker.io/library/golang:1.25-alpine AS backend
+# 构建时由 CI 传入（tag 或提交前缀），用于页面上的版本号
+ARG VERSION=dev
+# 国内构建时传 --build-arg GOPROXY=https://goproxy.cn,direct，避免拉模块超时
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
 WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=frontend /build/web/dist ./web/dist
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /ticket-hub ./cmd/server
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /ticket-hub ./cmd/server
 
 FROM docker.io/library/alpine:3.23
 RUN apk add --no-cache ca-certificates tzdata \

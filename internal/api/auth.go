@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -60,6 +62,20 @@ func (s *Server) requireAuth(c *gin.Context) {
 	c.Next()
 }
 
+// auditLoginFail 记录一次登录失败/被限流：同一 IP 每分钟最多 5 条，
+// 避免被爆破时把审计表刷爆（真正的持续攻击靠 IP 限次直接拦住）。
+func (s *Server) auditLoginFail(c *gin.Context, username, action, target string) {
+	ctx := c.Request.Context()
+	key := "audit-login:" + c.ClientIP()
+	if n, err := s.cache.Incr(ctx, key, time.Minute); err == nil && n > 5 {
+		return
+	}
+	row := auditEntry(c, 0, username, action, target)
+	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
+		slog.Warn("写登录审计失败", "error", err)
+	}
+}
+
 func (s *Server) login(c *gin.Context) {
 	var req struct {
 		Username string `json:"username" binding:"required,max=64"`
@@ -94,6 +110,19 @@ func (s *Server) login(c *gin.Context) {
 		fail(c, 429, "rate_limited", "登录失败次数过多，请在 15 分钟后重试")
 		return
 	}
+	ip := c.ClientIP()
+	// 按来源 IP 限次：同一个用户名有独立计数，这里防的是「换着用户名扫」和「多账号撞库」。
+	ipKey := "login-ip-fail:" + ip
+	ipFails, ipErr := s.cache.Get(ctx, ipKey)
+	if ipErr != nil && !errors.Is(ipErr, cache.ErrMiss) {
+		fail(c, 503, "unavailable", "登录服务不可用")
+		return
+	}
+	if n, _ := strconv.Atoi(ipFails); n >= 20 {
+		s.auditLoginFail(c, req.Username, "登录被限流", "来源 IP 失败次数过多")
+		fail(c, 429, "rate_limited", "该来源登录失败次数过多，请稍后再试")
+		return
+	}
 	var user model.User
 	err = s.db.WithContext(ctx).Where("username = ?", req.Username).First(&user).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -110,6 +139,15 @@ func (s *Server) login(c *gin.Context) {
 			fail(c, 503, "unavailable", "登录服务不可用")
 			return
 		}
+		if _, e := s.cache.Incr(ctx, ipKey, 15*time.Minute); e != nil {
+			fail(c, 503, "unavailable", "登录服务不可用")
+			return
+		}
+		reason := "密码错误或账号已停用"
+		if err == nil && !user.Enabled {
+			reason = "账号已停用"
+		}
+		s.auditLoginFail(c, req.Username, "登录失败", reason)
 		fail(c, 401, "invalid_credentials", "用户名或密码错误，或账号已停用")
 		return
 	}
@@ -127,6 +165,16 @@ func (s *Server) login(c *gin.Context) {
 	if err = s.cache.Del(ctx, key); err != nil {
 		fail(c, 503, "unavailable", "登录服务不可用")
 		return
+	}
+	now := time.Now()
+	if e := s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", user.ID).
+		Updates(map[string]any{"last_login_at": now, "last_login_ip": ip}).Error; e != nil {
+		slog.Warn("记录登录来源失败", "error", e, "user_id", user.ID)
+	}
+	user.LastLoginAt, user.LastLoginIP = &now, ip
+	row := auditEntry(c, user.ID, user.Username, "登录成功", "")
+	if e := s.db.WithContext(ctx).Create(&row).Error; e != nil {
+		slog.Warn("写登录审计失败", "error", e)
 	}
 	s.cookie(c, token, int(ttl.Seconds()))
 	ok(c, user)
@@ -146,6 +194,11 @@ func (s *Server) logout(c *gin.Context) {
 			return
 		}
 	}
+	u := currentUser(c)
+	row := auditEntry(c, u.ID, u.Username, "退出登录", "")
+	if e := s.db.WithContext(c.Request.Context()).Create(&row).Error; e != nil {
+		slog.Warn("写退出审计失败", "error", e)
+	}
 	s.cookie(c, "", -1)
 	ok(c, nil)
 }
@@ -158,8 +211,8 @@ func (s *Server) password(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	if !validPassword(req.New) {
-		fail(c, 400, "invalid_request", "新密码需为 12~72 字节")
+	if n := len(req.New); n < 12 || n > 72 {
+		fail(c, 400, "invalid_request", fmt.Sprintf("新密码需为 12~72 字节，当前 %d 字节", n))
 		return
 	}
 	u := currentUser(c)

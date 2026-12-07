@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -63,8 +64,14 @@ func (s *Server) createUser(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	if strings.TrimSpace(req.Username) != req.Username || !validPassword(req.Password) {
-		fail(c, 400, "invalid_request", "用户名不可含首尾空格，密码需为 12~72 字节")
+	// 首尾空格直接去掉（复制粘贴常见），密码长度单独报错并带上实际值，避免"到底哪项不合格"。
+	req.Username = strings.TrimSpace(req.Username)
+	if req.Username == "" {
+		fail(c, 400, "invalid_request", "用户名不能为空")
+		return
+	}
+	if n := len(req.Password); n < 12 || n > 72 {
+		fail(c, 400, "invalid_request", fmt.Sprintf("密码需为 12~72 字节，当前 %d 字节", n))
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
@@ -148,8 +155,13 @@ func (s *Server) updateUser(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	if req.Password != "" || strings.TrimSpace(req.Username) != req.Username {
-		fail(c, 400, "invalid_request", "请使用重置密码接口，用户名不可含首尾空格")
+	req.Username = strings.TrimSpace(req.Username)
+	if req.Username == "" {
+		fail(c, 400, "invalid_request", "用户名不能为空")
+		return
+	}
+	if req.Password != "" {
+		fail(c, 400, "invalid_request", "修改密码请使用「重置密码」操作")
 		return
 	}
 	s.mutate(c, "更新用户", func(tx *gorm.DB, u *model.User) error {
@@ -188,8 +200,8 @@ func (s *Server) resetPassword(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	if !validPassword(req.Password) {
-		fail(c, 400, "invalid_request", "密码需为 12~72 字节")
+	if n := len(req.Password); n < 12 || n > 72 {
+		fail(c, 400, "invalid_request", fmt.Sprintf("密码需为 12~72 字节，当前 %d 字节", n))
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
@@ -209,6 +221,40 @@ func (s *Server) auditLogs(c *gin.Context) {
 	var rows []model.AuditLog
 	var count int64
 	q := s.db.WithContext(c.Request.Context()).Model(&model.AuditLog{})
+	// 排查用筛选：按操作者、动作、来源 IP、时间范围（RFC3339）。
+	if v := strings.TrimSpace(c.Query("username")); v != "" {
+		q = q.Where("username = ?", v)
+	}
+	if v := strings.TrimSpace(c.Query("action")); v != "" {
+		q = q.Where("action = ?", v)
+	}
+	if v := strings.TrimSpace(c.Query("ip")); v != "" {
+		q = q.Where("ip = ?", v)
+	}
+	if v := strings.TrimSpace(c.Query("user_id")); v != "" {
+		id, e := strconv.ParseUint(v, 10, 64)
+		if e != nil {
+			fail(c, 400, "invalid_request", "user_id 不正确")
+			return
+		}
+		q = q.Where("user_id = ?", id)
+	}
+	if v := strings.TrimSpace(c.Query("from")); v != "" {
+		t, e := time.Parse(time.RFC3339, v)
+		if e != nil {
+			fail(c, 400, "invalid_request", "from 需为 RFC3339 时间")
+			return
+		}
+		q = q.Where("created_at >= ?", t)
+	}
+	if v := strings.TrimSpace(c.Query("to")); v != "" {
+		t, e := time.Parse(time.RFC3339, v)
+		if e != nil {
+			fail(c, 400, "invalid_request", "to 需为 RFC3339 时间")
+			return
+		}
+		q = q.Where("created_at <= ?", t)
+	}
 	if err := q.Count(&count).Error; err != nil {
 		internal(c)
 		return
