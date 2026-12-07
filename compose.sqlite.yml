@@ -1,5 +1,8 @@
 services:
   app:
+    # 本地 docker compose up -d --build 会构建并打这个 tag；
+    # ECS 上把 TICKET_HUB_IMAGE 指向 CI 推送到 Docker Hub / SWR 的镜像，pull 下来即可，不用源码。
+    image: ${TICKET_HUB_IMAGE:-ticket-hub:local}
     build: .
     restart: unless-stopped
     environment:
@@ -12,6 +15,7 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?请设置 ADMIN_PASSWORD}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       DEV_MODE: ${DEV_MODE:-false}
+      TZ: ${TZ:-Asia/Shanghai}
     ports:
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
     volumes:

@@ -1,0 +1,33 @@
+# 只用 app 容器：数据库和 Redis 用托管实例（火山 RDS / Redis、ECS 自建但独立部署等）。
+# 主 docker-compose.yml 会把 DB_DSN/REDIS_URL 固定成容器内地址，所以那种组合请用这个文件。
+#
+#   cp .env.example .env   # 填 APP_SECRET_KEY / ADMIN_PASSWORD / DB_DSN / REDIS_URL
+#   docker compose -f compose.app.yml -p ticket-hub pull
+#   docker compose -f compose.app.yml -p ticket-hub up -d --no-build
+services:
+  app:
+    image: ${TICKET_HUB_IMAGE:-ticket-hub:local}
+    build: .
+    restart: unless-stopped
+    environment:
+      LISTEN_ADDR: :8080
+      DB_TYPE: ${DB_TYPE:-postgres}
+      DB_DSN: ${DB_DSN:?请设置 DB_DSN，例如 postgres://user:pass@pg-host:5432/ticket_hub?sslmode=require}
+      REDIS_URL: ${REDIS_URL:?请设置 REDIS_URL，例如 redis://:password@redis-host:6379/0}
+      APP_SECRET_KEY: ${APP_SECRET_KEY:?请设置 APP_SECRET_KEY}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?请设置 ADMIN_PASSWORD}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      DEV_MODE: ${DEV_MODE:-false}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
+    volumes:
+      - app-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  app-data:

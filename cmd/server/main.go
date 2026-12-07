@@ -26,17 +26,24 @@ import (
 	"github.com/reputationly/ticket-hub/internal/upstream"
 )
 
+// version 由构建时 -X main.version 注入（见 Dockerfile 的 ARG VERSION），
+// 页面「系统信息」展示的就是它。
+var version = "dev"
+
 func main() {
 	if err := run(); err != nil {
-		slog.Error("服务启动或运行失败，请检查配置与依赖")
+		// 带上真实原因，否则容器里只看到一行通用错误，无法判断缺哪个环境变量。
+		slog.Error("服务启动或运行失败", "error", err)
 		os.Exit(1)
 	}
 }
 func run() error {
 	cfg, err := config.Load()
 	if err != nil {
-		slog.Error(err.Error())
 		return err
+	}
+	if version != "" && version != "dev" {
+		cfg.Version = version
 	}
 	d, err := db.Open(cfg.DBType, cfg.DBDSN)
 	if err != nil {
@@ -76,7 +83,10 @@ func run() error {
 	mail := mailwatch.New(d, cipher)
 	accounts := &upstream.Service{DB: d, Cache: store, Cipher: cipher, Waiter: mail, DevMode: cfg.DevMode}
 	tickets := &ticket.Service{DB: d, Cache: store, Dispatcher: notify}
-	scheduler := syncer.New(d, store, collector.NewRegistry(), accounts, tickets, cfg.DevMode)
+	registry := collector.NewRegistry()
+	registry.Register(collector.LinkRecovery{})
+	registry.Register(collector.TicketHub{})
+	scheduler := syncer.New(d, store, registry, accounts, tickets, cfg.DevMode)
 	mail.Trigger = func(ctx context.Context, kind string) error { return scheduler.Trigger(ctx, kind, "mail") }
 	server := &http.Server{Addr: cfg.Address, Handler: api.NewWithUpstream(d, store, cfg, notify, mail, accounts, scheduler), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	workerCtx, stopWorker := context.WithCancel(context.Background())

@@ -1,6 +1,12 @@
 services:
   app:
+    # 本地 docker compose up -d --build 会构建并打这个 tag；
+    # ECS 上把 TICKET_HUB_IMAGE 指向 CI 推送到 Docker Hub / SWR 的镜像，pull 下来即可，不用源码。
+    image: ${TICKET_HUB_IMAGE:-ticket-hub:local}
     build: .
+    # 只让 Watchtower 管理这个容器（配合 WATCHTOWER_LABEL_ENABLE）
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
     restart: unless-stopped
     environment:
       LISTEN_ADDR: :8080
@@ -12,6 +18,11 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?请设置 ADMIN_PASSWORD}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       DEV_MODE: ${DEV_MODE:-false}
+      TZ: ${TZ:-Asia/Shanghai}
+      # 在线升级：页面上的「立即升级」会把指令转给 watchtower
+      IMAGE_TAG: ${TICKET_HUB_IMAGE:-ticket-hub:local}
+      WATCHTOWER_API_URL: http://watchtower:8080
+      WATCHTOWER_API_TOKEN: ${WATCHTOWER_API_TOKEN:-}
     ports:
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
     volumes:
@@ -51,6 +62,22 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+  watchtower:
+    # 只负责「拉新镜像 + 重建容器」，不监听主机端口，仅在 compose 网络内容器访问。
+    # 拉不到新镜像时（例如本地构建的 ticket-hub:local）升级按钮会自动禁用。
+    image: docker.io/containrrr/watchtower:1.7.1
+    restart: unless-stopped
+    environment:
+      WATCHTOWER_HTTP_API_UPDATE: "true"
+      WATCHTOWER_HTTP_API_TOKEN: ${WATCHTOWER_API_TOKEN:?请设置 WATCHTOWER_API_TOKEN}
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_ROLLING_RESTART: "true"
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    security_opt:
+      - no-new-privileges:true
 volumes:
   app-data:
   postgres-data:
