@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -48,6 +49,8 @@ func (s *Service) auth(a model.UpstreamAccount) (Authenticator, error) {
 	switch a.Type {
 	case "dora":
 		return Dora{}, nil
+	case "password":
+		return Password{}, nil
 	case "mock":
 		return Mock{}, nil
 	}
@@ -65,6 +68,20 @@ func (s *Service) Load(ctx context.Context, id uint) (*Session, Authenticator, e
 	impl, e := s.auth(a)
 	if e != nil {
 		return nil, nil, e
+	}
+	if a.Password != "" {
+		plain, e := s.Cipher.Decrypt(a.Password)
+		if e != nil {
+			return nil, nil, errors.New("上游账号密码解密失败")
+		}
+		a.Password = plain
+	}
+	if a.CaptchaAPIKey != "" {
+		plain, e := s.Cipher.Decrypt(a.CaptchaAPIKey)
+		if e != nil {
+			return nil, nil, errors.New("验证码识别密钥解密失败")
+		}
+		a.CaptchaAPIKey = plain
 	}
 	encrypted, e := s.Cache.Get(ctx, CookieKey(id))
 	if errors.Is(e, cache.ErrMiss) {
@@ -123,7 +140,7 @@ func (s *Service) Login(ctx context.Context, id uint, automatic bool) error {
 	fail := func(cause error) error {
 		safe, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = s.failure(safe, id)
+		_ = s.failure(safe, id, cause)
 		return cause
 	}
 	if e = s.state(ctx, id, Sending); e != nil {
@@ -140,48 +157,87 @@ func (s *Service) Login(ctx context.Context, id uint, automatic bool) error {
 	if e = s.save(ctx, session, map[string]any{"challenge": encrypted, "challenge_at": since, "state": Waiting, "last_error": ""}); e != nil {
 		return fail(e)
 	}
-	if session.Account.Type == "mock" {
-		code = "123456"
-	} else {
-		if s.Waiter == nil {
-			return fail(errors.New("邮件监听器未启动"))
-		}
-		child, stop := context.WithCancel(ctx)
-		defer stop()
-		type result struct {
-			code string
-			err  error
-		}
-		codes := make(chan result, 1)
-		go func() {
-			v, e := s.Waiter.WaitCode(child, session.Account.MailAccountID, mailwatch.Filter{From: session.Account.Filter.From, Subject: session.Account.Filter.Subject, Code: session.Account.Filter.Code, Since: since})
-			codes <- result{v, e}
-		}()
-		ticker := time.NewTicker(300 * time.Millisecond)
-		defer ticker.Stop()
-	waiting:
-		for {
-			select {
-			case <-ctx.Done():
-				return fail(ctx.Err())
-			case result := <-codes:
-				if result.err != nil {
-					return fail(result.err)
+	if session.Account.Type == "password" {
+		// 账号密码 + 图形验证码：优先让视觉模型自动识别；识别不了或识别错再退回人工输入。
+		if solver, canSolve := impl.(interface {
+			SolveCaptcha(context.Context, *Session, string) (string, bool, error)
+		}); canSolve {
+			for attempt := 1; attempt <= 3; attempt++ {
+				auto, solved, err := solver.SolveCaptcha(ctx, session, challenge)
+				if err != nil || !solved {
+					if err != nil {
+						slog.Warn("验证码自动识别不可用，改为人工输入", "error", err)
+					}
+					break
 				}
-				code = result.code
-				break waiting
-			case <-ticker.C:
-				raw, e := s.Cache.Get(ctx, fmt.Sprintf("upstream:manual:%d", id))
-				if e == nil {
-					code, e = s.Cipher.Decrypt(raw)
-					if e != nil {
+				if err = s.verify(ctx, session, impl, challenge, auto); err == nil {
+					return nil
+				} else if !errors.Is(err, ErrCaptcha) {
+					return fail(err)
+				}
+				slog.Warn("验证码识别结果被平台拒绝，换一张重试", "attempt", attempt)
+				// 换一张验证码再来
+				if challenge, e = impl.SendCode(ctx, session); e != nil {
+					return fail(e)
+				}
+				enc, e := s.Cipher.Encrypt(challenge)
+				if e != nil {
+					return fail(e)
+				}
+				if e = s.save(ctx, session, map[string]any{"challenge": enc, "challenge_at": time.Now().Truncate(time.Second), "state": Waiting}); e != nil {
+					return fail(e)
+				}
+			}
+		}
+		code, e = s.waitManualCode(ctx, id)
+		if e != nil {
+			return fail(e)
+		}
+	} else {
+		switch session.Account.Type {
+		case "mock":
+			code = "123456"
+		default:
+			if s.Waiter == nil {
+				return fail(errors.New("邮件监听器未启动"))
+			}
+			child, stop := context.WithCancel(ctx)
+			defer stop()
+			type result struct {
+				code string
+				err  error
+			}
+			codes := make(chan result, 1)
+			go func() {
+				v, e := s.Waiter.WaitCode(child, session.Account.MailAccountID, mailwatch.Filter{From: session.Account.Filter.From, Subject: session.Account.Filter.Subject, Code: session.Account.Filter.Code, Since: since})
+				codes <- result{v, e}
+			}()
+			ticker := time.NewTicker(300 * time.Millisecond)
+			defer ticker.Stop()
+		waiting:
+			for {
+				select {
+				case <-ctx.Done():
+					return fail(ctx.Err())
+				case result := <-codes:
+					if result.err != nil {
+						return fail(result.err)
+					}
+					code = result.code
+					break waiting
+				case <-ticker.C:
+					raw, e := s.Cache.Get(ctx, fmt.Sprintf("upstream:manual:%d", id))
+					if e == nil {
+						code, e = s.Cipher.Decrypt(raw)
+						if e != nil {
+							return fail(e)
+						}
+						_ = s.Cache.Del(ctx, fmt.Sprintf("upstream:manual:%d", id))
+						break waiting
+					}
+					if !errors.Is(e, cache.ErrMiss) {
 						return fail(e)
 					}
-					_ = s.Cache.Del(ctx, fmt.Sprintf("upstream:manual:%d", id))
-					break waiting
-				}
-				if !errors.Is(e, cache.ErrMiss) {
-					return fail(e)
 				}
 			}
 		}
@@ -191,12 +247,46 @@ func (s *Service) Login(ctx context.Context, id uint, automatic bool) error {
 	}
 	return nil
 }
+
+// waitManualCode 轮询管理员通过 /manual-code 提交的验证码（图形验证码、手工兜底都用它）。
+func (s *Service) waitManualCode(ctx context.Context, id uint) (string, error) {
+	key := fmt.Sprintf("upstream:manual:%d", id)
+	ticker := time.NewTicker(300 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-ticker.C:
+			raw, e := s.Cache.Get(ctx, key)
+			if e == nil {
+				code, e := s.Cipher.Decrypt(raw)
+				if e != nil {
+					return "", e
+				}
+				_ = s.Cache.Del(ctx, key)
+				return code, nil
+			}
+			if !errors.Is(e, cache.ErrMiss) {
+				return "", e
+			}
+		}
+	}
+}
 func (s *Service) verify(ctx context.Context, session *Session, impl Authenticator, token, code string) error {
 	if e := s.state(ctx, session.Account.ID, LoggingIn); e != nil {
 		return e
 	}
 	if e := impl.VerifyCode(ctx, session, token, code); e != nil {
 		return e
+	}
+	// SSO 域名与业务站不同的实现（如 OIDC）需要额外兑换一次业务站会话
+	if binder, ok := impl.(interface {
+		Bind(context.Context, *Session) error
+	}); ok {
+		if e := binder.Bind(ctx, session); e != nil {
+			return e
+		}
 	}
 	if e := impl.Check(ctx, session); e != nil {
 		return e
@@ -236,14 +326,19 @@ func (s *Service) ManualCode(ctx context.Context, id uint, code string) error {
 		return e
 	}
 	if e = s.verify(ctx, session, impl, token, code); e != nil {
-		_ = s.failure(ctx, id)
+		_ = s.failure(ctx, id, e)
 	}
 	return e
 }
-func (s *Service) failure(ctx context.Context, id uint) error {
+func (s *Service) failure(ctx context.Context, id uint, cause error) error {
+	reason := "登录失败，请检查配置、验证码与连接"
+	if cause != nil {
+		// 原因来自 IAM 响应或本服务的固定文案，已脱敏，不含 token/Cookie/授权码/验证码。
+		reason = truncate(codeLike.ReplaceAllString(cause.Error(), "****"), 200)
+	}
 	var failures int
 	e := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := tx.Model(&model.UpstreamAccount{}).Where("id = ?", id).Updates(map[string]any{"state": Failed, "failures": gorm.Expr("failures + 1"), "last_error": "登录失败，请检查配置、验证码与连接"}).Error; e != nil {
+		if e := tx.Model(&model.UpstreamAccount{}).Where("id = ?", id).Updates(map[string]any{"state": Failed, "failures": gorm.Expr("failures + 1"), "last_error": reason}).Error; e != nil {
 			return e
 		}
 		var a model.UpstreamAccount

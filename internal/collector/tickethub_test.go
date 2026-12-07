@@ -1,0 +1,125 @@
+package collector
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/reputationly/ticket-hub/internal/model"
+	"github.com/reputationly/ticket-hub/internal/upstream"
+)
+
+const sampleTicket = `{
+  "id": 1, "sn": "2102315TUP10S8100027", "product": "cloud53-950", "model": "default",
+  "idc": "IDC-SAMPLE-01", "rack": "IDC-SAMPLE-01_2_101-A-07", "u_position": "28",
+  "create_time": 1796628007, "update_time": 1796628489,
+  "source": "Alto", "creator": "creator@example.com", "operator": "operator@example.com",
+  "ipv4": "", "ipv6": "fdbd:dccd:9011::30",
+  "fault_points": [{"id":1,"type":"GPU","detail":"GPU PCIe Link Speed Degradation","slot":"gpuxxx","desc":"test ---","sn":"","pn":"","manufacturer":""}],
+  "ticket_logs": [
+    {"id":1,"operate_type":"create","detail":"create ticket","operator":"a","create_time":1796628007},
+    {"id":3,"operate_type":"finish","detail":"complete the repair","operator":"b","create_time":1796628489}
+  ],
+  "ticket_stages": [
+    {"id":1,"name":"create","create_time":1796628007,"status":"done","operator":"a"},
+    {"id":4,"name":"finish","create_time":1796628489,"status":"done","operator":"b"}
+  ],
+  "repair_records": [{"id":1,"detail":"更换网线","create_time":1796628288,"operator":"b"}]
+}`
+
+func ticketHubSession(t *testing.T, base string) *upstream.Session {
+	t.Helper()
+	s, e := upstream.NewSession(model.UpstreamAccount{BusinessBase: base}, "", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return s
+}
+
+func TestTicketHubListAndDetail(t *testing.T) {
+	var gotBodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/app/tickethub/ticket/list" {
+			t.Errorf("路径=%s", r.URL.Path)
+			w.WriteHeader(404)
+			return
+		}
+		if r.Method != http.MethodPost {
+			t.Errorf("方法=%s", r.Method)
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotBodies = append(gotBodies, body)
+		if id, ok := body["id"]; ok && id != nil {
+			_, _ = w.Write([]byte(`{"success":true,"total":1,"data":[` + sampleTicket + `]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"success":true,"total":1,"data":[` + sampleTicket + `]}`))
+	}))
+	defer srv.Close()
+	s := ticketHubSession(t, srv.URL)
+
+	all, e := TicketHub{}.List(context.Background(), s, time.Time{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(all) != 1 || all[0].ID != "1" {
+		t.Fatalf("列表=%+v", all)
+	}
+	raw, e := TicketHub{}.Detail(context.Background(), s, "1")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(gotBodies) < 2 || gotBodies[1]["id"] != "1" {
+		t.Fatalf("明细未按 id 过滤：%+v", gotBodies)
+	}
+	if string(raw.Data) == "" {
+		t.Fatal("明细为空")
+	}
+
+	// since 过滤：更新时间早于 since 时不应再返回
+	recent, e := TicketHub{}.List(context.Background(), s, time.Unix(1796628489+10, 0))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(recent) != 0 {
+		t.Fatalf("since 过滤失效：%+v", recent)
+	}
+}
+
+func TestTicketHubNormalize(t *testing.T) {
+	ticket, e := TicketHub{}.Normalize(RawTicket{ID: "1", Data: json.RawMessage(sampleTicket)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if ticket.Kind != "tickethub" || ticket.UpstreamID != "1" {
+		t.Fatalf("kind=%q id=%q", ticket.Kind, ticket.UpstreamID)
+	}
+	if !strings.Contains(ticket.Title, "cloud53-950") || !strings.Contains(ticket.Title, "GPU PCIe Link Speed Degradation") {
+		t.Fatalf("title=%q", ticket.Title)
+	}
+	if ticket.Status != "已完成" || ticket.Node != "已完成" {
+		t.Fatalf("status=%q node=%q", ticket.Status, ticket.Node)
+	}
+	if ticket.Site != "IDC-SAMPLE-01" || ticket.Assignee != "operator@example.com" {
+		t.Fatalf("site=%q assignee=%q", ticket.Site, ticket.Assignee)
+	}
+	if ticket.CreatedAtUpstream == nil || ticket.CreatedAtUpstream.Unix() != 1796628007 {
+		t.Fatalf("created=%v", ticket.CreatedAtUpstream)
+	}
+}
+
+func TestTicketHubSessionExpired(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	_, e := TicketHub{}.List(context.Background(), ticketHubSession(t, srv.URL), time.Time{})
+	if e != upstream.ErrSession {
+		t.Fatalf("错误=%v", e)
+	}
+}

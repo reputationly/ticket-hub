@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/emersion/go-imap"
 	"github.com/emersion/go-imap/client"
+	"github.com/emersion/go-imap/responses"
 	"github.com/reputationly/ticket-hub/internal/crypto"
 	"github.com/reputationly/ticket-hub/internal/model"
 	"gorm.io/gorm"
@@ -67,10 +69,42 @@ func Dial(ctx context.Context, a model.MailAccount, tc *tls.Config) (*client.Cli
 	}
 	if e = c.Login(a.Username, a.Password); e != nil {
 		c.Terminate()
-		return nil, errors.New("IMAP 登录失败")
+		// 带上服务端原文：网易 IMAP 被策略拦下时这里会给出
+		// "Unsafe Login. Please contact kefu@188.com"，比「登录失败」好排查得多。
+		return nil, fmt.Errorf("IMAP 登录失败：%s", imapReason(e))
 	}
+	identify(c)
 	return c, nil
 }
+
+// identify 登录后按 RFC 2971 声明客户端身份。网易 163/126/yeah 在收不到 ID 时
+// 会对 SELECT/SEARCH 返回“Unsafe Login. Please contact kefu@188.com”，
+// 其它服务器通常不宣告 ID 能力，直接跳过。识别失败不影响后续流程，
+// 真实错误仍由调用方在 SELECT/FETCH 时暴露。
+func identify(c *client.Client) {
+	ok, e := c.Support("ID")
+	if e != nil || !ok {
+		return
+	}
+	cmd := &imap.Command{Name: "ID", Arguments: []interface{}{[]interface{}{
+		"name", "ticket-hub", "version", "1.0", "vendor", "ticket-hub",
+	}}}
+	_, _ = c.Execute(cmd, responses.HandlerFunc(func(imap.Resp) error { return nil }))
+}
+
+// imapReason 保留服务端返回的原因，截断后回给管理员；IMAP 错误里不会带口令。
+func imapReason(e error) string {
+	msg := strings.TrimSpace(e.Error())
+	if msg == "" {
+		return "未知错误"
+	}
+	r := []rune(msg)
+	if len(r) > 200 {
+		return string(r[:200]) + "…"
+	}
+	return msg
+}
+
 func (h *Hub) Test(ctx context.Context, a model.MailAccount) (uint32, error) {
 	plain, e := h.Cipher.Decrypt(a.Password)
 	if e != nil {
@@ -86,7 +120,7 @@ func (h *Hub) Test(ctx context.Context, a model.MailAccount) (uint32, error) {
 	defer stop()
 	status, e := c.Select("INBOX", true)
 	if e != nil {
-		return 0, errors.New("无法读取 INBOX")
+		return 0, fmt.Errorf("无法读取 INBOX：%s", imapReason(e))
 	}
 	return status.Messages, nil
 }
