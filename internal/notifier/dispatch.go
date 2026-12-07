@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/reputationly/ticket-hub/internal/cache"
+	"github.com/reputationly/ticket-hub/internal/collector"
 	"github.com/reputationly/ticket-hub/internal/crypto"
 	"github.com/reputationly/ticket-hub/internal/model"
 	"github.com/reputationly/ticket-hub/internal/queue"
@@ -177,7 +178,7 @@ func (s *Service) Dispatch(ctx context.Context, eventID uint) error {
 			if e != nil {
 				return e
 			}
-			delivery := model.Delivery{UserID: dest.user.ID, TicketID: ticket.ID, Title: ticket.Title, Content: content, Phone: dest.user.Phone, Email: dest.user.Email, OpenID: dest.user.FeishuOpenID, Variables: map[string]string{"title": ticket.Title, "status": ticket.Status, "kind": ticket.Kind, "site": ticket.Site, "upstream_id": ticket.UpstreamID, "node": ticket.Node, "assignee": ticket.Assignee, "priority": ticket.Priority, "event": event.Type, "link": TemplateLink(publicURL, ticket.ID)}}
+			delivery := model.Delivery{UserID: dest.user.ID, TicketID: ticket.ID, Title: ticket.Title, Content: content, Phone: dest.user.Phone, Email: dest.user.Email, OpenID: dest.user.FeishuOpenID, Variables: TemplateVariables(ticket, event.Type, publicURL)}
 			if dest.group {
 				for _, id := range mentionIDs {
 					u := mentioned[uint(id)]
@@ -216,6 +217,25 @@ func (s *Service) Dispatch(ctx context.Context, eventID uint) error {
 	}
 	return nil
 }
+
+// TemplateVariables 是所有渠道模板变量的唯一来源：短信模板映射、邮件模板、渠道测试都从这里取，
+// 避免某条链路漏字段（曾出现过测试接口缺 kind_name 导致短信发送失败）。
+func TemplateVariables(t model.Ticket, eventType, publicURL string) map[string]string {
+	return map[string]string{
+		"title":       t.Title,
+		"status":      t.Status,
+		"kind":        t.Kind,
+		"kind_name":   collector.Name(t.Kind),
+		"site":        t.Site,
+		"upstream_id": t.UpstreamID,
+		"node":        t.Node,
+		"assignee":    t.Assignee,
+		"priority":    t.Priority,
+		"event":       eventType,
+		"link":        TemplateLink(publicURL, t.ID),
+	}
+}
+
 func TemplateLink(publicURL string, id uint) string {
 	return fmt.Sprintf("%s/tickets/%d", strings.TrimRight(publicURL, "/"), id)
 }

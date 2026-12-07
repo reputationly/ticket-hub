@@ -316,3 +316,22 @@ func TestDispatchTemplateFailure(t *testing.T) {
 		t.Fatal(string(data), n)
 	}
 }
+
+// 模板变量是短信/邮件模板映射的依据，字段缺失会直接导致发送失败，这里锁住键集合。
+func TestTemplateVariablesKeys(t *testing.T) {
+	vars := TemplateVariables(model.Ticket{ID: 7, Title: "链路恢复｜A<>B", Status: "进行中", Kind: "link_recovery", Site: "IDC-SAMPLE-01", UpstreamID: "3826377476", Node: "故障诊断", Assignee: "sample.user", Priority: "normal"}, "ticket.created", "https://ticket.example.com")
+	for _, key := range []string{"title", "status", "kind", "kind_name", "site", "upstream_id", "node", "assignee", "priority", "event", "link"} {
+		if v, ok := vars[key]; !ok {
+			t.Fatalf("缺少变量 %q", key)
+		} else if v == "" && key != "link" && key != "node" {
+			t.Fatalf("变量 %q 为空", key)
+		}
+	}
+	// 短信里要中文类型名，不是英文代号
+	if vars["kind"] != "link_recovery" || vars["kind_name"] != "链路恢复" {
+		t.Fatalf("kind=%q kind_name=%q", vars["kind"], vars["kind_name"])
+	}
+	if vars["link"] != "https://ticket.example.com/tickets/7" {
+		t.Fatalf("link=%q", vars["link"])
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/reputationly/ticket-hub/internal/crypto"
 	"github.com/reputationly/ticket-hub/internal/model"
+	"github.com/reputationly/ticket-hub/internal/notifier"
 	"github.com/reputationly/ticket-hub/internal/sender"
 	"gorm.io/gorm"
 )
@@ -136,7 +137,10 @@ func (s *Server) testChannel(c *gin.Context) {
 		fail(c, 400, "invalid_request", "缺少测试目标")
 		return
 	}
-	d.Variables = map[string]string{"title": d.Title, "status": "测试", "site": "测试机房", "kind": "test", "link": "", "upstream_id": "TEST", "node": "测试", "assignee": "测试", "priority": "normal", "event": "ticket.created"}
+	// 变量集与真实分发共用同一个构造函数，避免测试链路漏字段。
+	d.Variables = notifier.TemplateVariables(model.Ticket{Title: d.Title, Status: "测试", Kind: "test", Site: "测试机房", UpstreamID: "TEST", Node: "测试", Assignee: "测试", Priority: "normal"}, "ticket.created", "")
+	// 测试消息的工单类型显示成中文，避免短信里出现 "test"
+	d.Variables["kind_name"] = "测试类型"
 	job := model.NotifyJob{DedupeKey: "test:" + randomID(), UserID: d.UserID, ChannelID: ch.ID, ChannelType: ch.Type, Delivery: d, Status: "pending", NextAttemptAt: s.notify.Now()}
 	e := s.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		if e := tx.Create(&job).Error; e != nil {

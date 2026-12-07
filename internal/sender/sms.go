@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -52,7 +53,11 @@ func (s *SMS) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ ui
 			}
 			v, ok := d.Variables[key]
 			if !ok {
-				return errors.New("短信模板字段不存在")
+				return fmt.Errorf("短信模板字段不存在：%s（可选：title/status/kind/kind_name/site/upstream_id/node/assignee/priority/event/link）", key)
+			}
+			// 阿里云不接受空变量值，缺值时用「无」占位，避免整条短信被拒。
+			if strings.TrimSpace(v) == "" {
+				v = "无"
 			}
 			params[name] = v
 		}

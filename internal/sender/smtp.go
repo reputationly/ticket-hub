@@ -3,14 +3,17 @@ package sender
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"html/template"
 	"mime"
 	"net"
 	"net/mail"
 	"net/smtp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,8 +25,89 @@ type SMTP struct{ TLSConfig *tls.Config }
 
 const defaultHTML = "<h3>{{.Title}}</h3><div style=\"white-space:pre-wrap\">{{.Content}}</div>"
 
+// messageID 生成唯一 Message-ID；网易、QQ 等收件侧对缺少 Date/Message-ID 的
+// 邮件更容易判为垃圾邮件，取随机失败时退化为纳秒时间戳。
+func messageID(domain string) string {
+	var b [12]byte
+	if _, e := rand.Read(b[:]); e != nil {
+		return "<" + strconv.FormatInt(time.Now().UnixNano(), 10) + "@" + domain + ">"
+	}
+	return "<" + hex.EncodeToString(b[:]) + "@" + domain + ">"
+}
+
+// addressDomain 取发件地址的域名部分，用于拼 Message-ID；缺失时用 localhost。
+func addressDomain(addr string) string {
+	if i := strings.LastIndex(addr, "@"); i >= 0 && i < len(addr)-1 {
+		return addr[i+1:]
+	}
+	return "localhost"
+}
+
+// loginAuth 实现 AUTH LOGIN（base64 分两轮送用户名和口令）。网易 163/126/yeah、
+// Exchange/Outlook、sendcloud 等只宣告 LOGIN 的服务端不支持 AUTH PLAIN。
+type loginAuth struct{ user, pass string }
+
+func (a loginAuth) Start(*smtp.ServerInfo) (string, []byte, error) { return "LOGIN", nil, nil }
+
+func (a loginAuth) Next(prompt []byte, more bool) ([]byte, error) {
+	if !more {
+		return nil, nil
+	}
+	// 服务端质询文案大小写和本地化不一致，按关键字匹配而不是全等。
+	p := strings.ToLower(string(prompt))
+	switch {
+	case strings.Contains(p, "user"), strings.HasPrefix(p, "dn"):
+		return []byte(a.user), nil
+	case strings.Contains(p, "pass"):
+		return []byte(a.pass), nil
+	}
+	return nil, errors.New("未知的 SMTP 认证质询")
+}
+
+// resolveTLS 决定传输加密方式：显式配置优先，留空时 465 走隐式 SSL，其余按 STARTTLS。
+func resolveTLS(mode, port string) string {
+	switch mode = strings.ToLower(strings.TrimSpace(mode)); mode {
+	case "ssl", "starttls", "none":
+		return mode
+	}
+	if strings.TrimSpace(port) == "465" {
+		return "ssl"
+	}
+	return "starttls"
+}
+
+// authenticate 按配置选择认证方式；auto 时看服务端宣告的机制，避免只支持 LOGIN 的
+// 服务器在 AUTH PLAIN 上失败。
+func authenticate(client *smtp.Client, host, user, pass, mode string) error {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "plain":
+		return client.Auth(smtp.PlainAuth("", user, pass, host))
+	case "login":
+		return client.Auth(loginAuth{user, pass})
+	}
+	if ok, mechs := client.Extension("AUTH"); ok {
+		advertised := strings.ToUpper(mechs)
+		if !strings.Contains(advertised, "PLAIN") && strings.Contains(advertised, "LOGIN") {
+			return client.Auth(loginAuth{user, pass})
+		}
+	}
+	return client.Auth(smtp.PlainAuth("", user, pass, host))
+}
+
 func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ uint) error {
-	from, e := mail.ParseAddress(Text(ch.Config, "from"))
+	user := Text(ch.Config, "username")
+	fromRaw := Text(ch.Config, "from")
+	if strings.TrimSpace(fromRaw) == "" {
+		// 与常见实现一致：未单独配置发件人时用登录账户，网易要求两者同址。
+		fromRaw = user
+	}
+	authMode := strings.ToLower(strings.TrimSpace(Text(ch.Config, "auth")))
+	switch authMode {
+	case "", "auto", "plain", "login":
+	default:
+		return errors.New("SMTP 认证模式错误")
+	}
+	from, e := mail.ParseAddress(fromRaw)
 	if e != nil {
 		return errors.New("发件人格式错误")
 	}
@@ -64,7 +148,8 @@ func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ u
 	_ = conn.SetDeadline(deadline)
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	if Text(ch.Config, "tls") == "ssl" {
+	tlsMode := resolveTLS(Text(ch.Config, "tls"), Text(ch.Config, "port"))
+	if tlsMode == "ssl" {
 		secure := tls.Client(conn, tc)
 		if e = secure.HandshakeContext(ctx); e != nil {
 			return errors.New("SMTP TLS 握手失败")
@@ -76,17 +161,13 @@ func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ u
 		return errors.New("SMTP 握手失败")
 	}
 	defer client.Close()
-	switch Text(ch.Config, "tls") {
-	case "starttls":
+	if tlsMode == "starttls" {
 		if e = client.StartTLS(tc); e != nil {
 			return errors.New("SMTP STARTTLS 失败")
 		}
-	case "ssl", "none":
-	default:
-		return errors.New("SMTP TLS 模式错误")
 	}
-	if user := Text(ch.Config, "username"); user != "" {
-		if e = client.Auth(smtp.PlainAuth("", user, Text(ch.Config, "password"), host)); e != nil {
+	if user != "" {
+		if e = authenticate(client, host, user, Text(ch.Config, "password"), authMode); e != nil {
 			return errors.New("SMTP 认证失败")
 		}
 	}
@@ -100,7 +181,7 @@ func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ u
 	if e != nil {
 		return errors.New("SMTP DATA 失败")
 	}
-	message := "From: " + from.String() + "\r\nTo: " + to.String() + "\r\nSubject: " + mime.QEncoding.Encode("UTF-8", strings.ReplaceAll(strings.ReplaceAll(d.Title, "\r", ""), "\n", "")) + "\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+	message := "From: " + from.String() + "\r\nTo: " + to.String() + "\r\nSubject: " + mime.QEncoding.Encode("UTF-8", strings.ReplaceAll(strings.ReplaceAll(d.Title, "\r", ""), "\n", "")) + "\r\nDate: " + time.Now().Format(time.RFC1123Z) + "\r\nMessage-ID: " + messageID(addressDomain(from.Address)) + "\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
 	encoded := base64.StdEncoding.EncodeToString(body.Bytes())
 	for len(encoded) > 76 {
 		message += encoded[:76] + "\r\n"
