@@ -175,6 +175,7 @@ type ticketHubTicket struct {
 		Desc   string `json:"desc"`
 	} `json:"fault_points"`
 	Stages []struct {
+		ID         int64  `json:"id"`
 		Name       string `json:"name"`
 		Status     string `json:"status"`
 		Operator   string `json:"operator"`
@@ -249,12 +250,22 @@ func ticketHubTitle(t ticketHubTicket) string {
 	return b.String()
 }
 
-// ticketHubStageName 取最后一个阶段的原始名（阶段是顺序推进的）。
+// ticketHubStageName 取「当前阶段」的原始名。
+// 对接文档明确：ticket_stages 固定按 create → repair_waiting → repairing → finish 全量返回，
+// 未发生的阶段 status=todo（id=0、create_time=0、operator 为空）。
+// 所以不能取数组最后一个（那是 finish），要取最后一个 status 非 todo 的阶段。
 func ticketHubStageName(t ticketHubTicket) string {
-	if len(t.Stages) == 0 {
-		return ""
+	name := ""
+	for _, st := range t.Stages {
+		if strings.EqualFold(st.Status, "todo") || st.Status == "" {
+			continue
+		}
+		name = st.Name
 	}
-	name := t.Stages[len(t.Stages)-1].Name
+	if name == "" && len(t.Stages) > 0 {
+		// 没有状态信息（老数据/字段缺失）时退回第一阶段
+		name = t.Stages[0].Name
+	}
 	if cn, ok := ticketHubStages[strings.ToLower(name)]; ok {
 		return cn
 	}
