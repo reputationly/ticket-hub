@@ -409,7 +409,7 @@ export const resources: Resource[] = [
       {
         name: "iam_base",
         label: "IAM / 平台 Base URL",
-        hint: "Dora 填 https://dora.iam.bytedance.com；Bullbat 填 http://45.78.209.86:65301",
+        hint: "Dora 填 https://dora.iam.bytedance.com；Bullbat 填平台地址（如 http://<平台IP>:65301）",
         show: (d) => ["dora", "password"].includes(d.type),
         required: true,
       },

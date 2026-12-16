@@ -101,7 +101,7 @@ IMAP 与 SMTP 共用用户名和授权码；`tls/smtp_tls` 为 `ssl/starttls/non
 
 ## 账号密码型平台（Bullbat 代维工单）
 
-除 Dora 外，上游账号还支持 `type: "password"`，对接 Bullbat 平台（`http://45.78.209.86:65301`）。
+除 Dora 外，上游账号还支持 `type: "password"`，对接 Bullbat 平台（当前 `http://180.184.100.248:65301`，平台换 IP 后需同步改上游账号地址）。
 
 | 环节 | 接口 | 说明 |
 | --- | --- | --- |
@@ -118,7 +118,7 @@ IMAP 与 SMTP 共用用户名和授权码；`tls/smtp_tls` 为 `ssl/starttls/non
 - API Key 与平台密码一样 AES-GCM 加密落库、接口只回显 `********`；
 - 状态取自 `ticket_stages` 最后一个阶段：`create→待处理`、`repair_waiting→待维修`、`repairing→维修中`、`finish→已完成`；
 - 采集器 `tickethub`（代维工单）按 `update_time` 增量，`List`/`Detail` 都走同一个列表接口；
-- 平台侧有 **IP 白名单**：需要在平台方放行部署服务器出口 IP（如 `27.18.114.41` → `45.78.209.86:65301`）。
+- 平台侧有 **IP 白名单**：需要在平台方放行部署服务器出口 IP（如 `27.18.114.41` → `180.184.100.248:65301`）。
 
 ## 采集器与调度
 
