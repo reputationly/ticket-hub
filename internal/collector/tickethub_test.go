@@ -123,3 +123,35 @@ func TestTicketHubSessionExpired(t *testing.T) {
 		t.Fatalf("错误=%v", e)
 	}
 }
+
+// 文档：ticket_stages 固定返回全量 4 个阶段，未发生阶段 status=todo。
+// 当前阶段必须取最后一个非 todo 的，而不是数组最后一个（否则进行中的单会被判成已完成）。
+func TestTicketHubStageSkipsTodo(t *testing.T) {
+	raw := `{
+	  "id": 7, "product": "cloud53-950", "idc": "IDC-SAMPLE-01", "operator": "operator@example.com",
+	  "create_time": 1796636128, "update_time": 1796636182,
+	  "ticket_stages": [
+	    {"id": 1, "name": "create", "status": "done"},
+	    {"id": 2, "name": "repair_waiting", "status": "doing"},
+	    {"id": 0, "name": "repairing", "status": "todo"},
+	    {"id": 0, "name": "finish", "status": "todo"}
+	  ]
+	}`
+	ticket, e := TicketHub{}.Normalize(RawTicket{ID: "7", Data: json.RawMessage(raw)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if ticket.Status != "待维修" || ticket.Node != "待维修" {
+		t.Fatalf("进行中的单阶段判错了：status=%q node=%q", ticket.Status, ticket.Node)
+	}
+
+	// 三个阶段都 todo（刚建单）→ 兜底取第一阶段
+	raw2 := `{"id":8,"ticket_stages":[{"id":1,"name":"create","status":"doing"},{"id":0,"name":"repair_waiting","status":"todo"},{"id":0,"name":"repairing","status":"todo"},{"id":0,"name":"finish","status":"todo"}]}`
+	t2, e := TicketHub{}.Normalize(RawTicket{ID: "8", Data: json.RawMessage(raw2)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if t2.Status != "待处理" {
+		t.Fatalf("status=%q", t2.Status)
+	}
+}
