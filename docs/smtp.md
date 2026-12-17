@@ -4,7 +4,7 @@
 
 | 用途 | 位置 | 用到的参数 |
 | --- | --- | --- |
-| 发通知邮件给用户 | `/api/admin/channels`，`type: "email"` | `host/port/username/password/from/tls/auth/html_template` |
+| 发通知邮件给用户 | `/api/admin/channels`，`type: "email"` | `host/port/username/password/from/tls/auth/html_template/cc` |
 | 收上游验证码/通知邮件 | `/api/admin/mail-accounts` | `host/port/tls/username/password`（IMAP）；同账号的 `smtp_*` 仅保存，当前不用于发信 |
 
 ## 渠道字段
@@ -21,6 +21,7 @@
 | 传输加密 | `tls` | 是 | `ssl`（隐式 TLS）/`starttls`/`none`；留空时按端口推断：465 用 `ssl`，其余 `starttls` |
 | 认证方式 | `auth` | 否 | `auto`（默认）/`login`/`plain`，见下节 |
 | 邮件 HTML 模板 | `html_template` | 否 | 可用 `.Title/.Content/.TicketID` 等，留空用默认模板 |
+| 抄送邮箱（CC） | `cc` | 否 | 收到告警后同步抄送；多个用逗号/分号分隔。**留空默认 `support_e@huawei.com`**；与收件人相同的地址会自动跳过 |
 
 `tls` 用 `none` 只建议本地测试：凭据会明文过网络。
 
