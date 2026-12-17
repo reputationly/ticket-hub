@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -25,10 +26,15 @@ import (
 //
 // 列表返回的记录本身就带 fault_points / ticket_logs / ticket_stages，所以 Detail 不需要单独接口。
 const (
-	ticketHubListPath = "/app/tickethub/ticket/list"
-	ticketHubPageSize = 50
-	ticketHubMaxPages = 20
+	ticketHubListPath         = "/app/tickethub/ticket/list"
+	ticketHubExternalListPath = "/api/tickethub/external/ticket/list"
+	ticketHubDetailPath       = "/api/tickethub/ticket/"
+	ticketHubPageSize         = 50
+	ticketHubMaxPages         = 20
 )
+
+// tokenMode 使用官方对外接口（Authorization: Token）而非网页登录 Cookie。
+func tokenMode(s *upstream.Session) bool { return strings.TrimSpace(s.Account.Token) != "" }
 
 type TicketHub struct {
 	// Base 覆盖平台地址，留空用上游账号的 business_base。
@@ -96,6 +102,15 @@ func (l TicketHub) Detail(ctx context.Context, s *upstream.Session, id string) (
 	if id == "" {
 		return RawTicket{}, errors.New("工单号为空")
 	}
+	if tokenMode(s) {
+		// 文档 2.10：GET /api/tickethub/ticket/:id（返回完整字段，含 product/idc/rack/u_position）。
+		data, e := l.tokenDetail(ctx, s, base, id)
+		if e != nil {
+			return RawTicket{}, e
+		}
+		return RawTicket{ID: id, Data: data}, nil
+	}
+	// 网页登录模式下那份 internal 列表接口支持 id 过滤，直接复用。
 	data, _, e := l.page(ctx, s, base, map[string]any{"page": 1, "size": 1, "id": id})
 	if e != nil {
 		return RawTicket{}, e
@@ -106,18 +121,66 @@ func (l TicketHub) Detail(ctx context.Context, s *upstream.Session, id string) (
 	return RawTicket{ID: id, Data: data[0]}, nil
 }
 
+// tokenDetail GET /api/tickethub/ticket/:id，token 模式下拿工单完整详情。
+func (l TicketHub) tokenDetail(ctx context.Context, s *upstream.Session, base, id string) (json.RawMessage, error) {
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, base+ticketHubDetailPath+url.PathEscape(id), nil)
+	if e != nil {
+		return nil, errors.New("平台地址错误")
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Token "+s.Account.Token)
+	resp, e := s.Client.Do(req)
+	if e != nil {
+		return nil, errors.New("平台请求失败")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, upstream.ErrSession
+	}
+	raw, e := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if e != nil {
+		return nil, errors.New("读取平台响应失败")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("平台返回 HTTP %d", resp.StatusCode)
+	}
+	var env struct {
+		Success bool            `json:"success"`
+		Message string          `json:"message"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if e = json.Unmarshal(raw, &env); e != nil {
+		return nil, errors.New("平台响应不是有效 JSON")
+	}
+	if !env.Success || len(env.Data) == 0 || string(env.Data) == "null" {
+		msg := strings.TrimSpace(env.Message)
+		if msg == "" {
+			msg = "未找到该工单"
+		}
+		return nil, fmt.Errorf("平台接口错误：%s", msg)
+	}
+	return env.Data, nil
+}
+
 // page 发一次列表请求，返回记录数组与总数。
 func (l TicketHub) page(ctx context.Context, s *upstream.Session, base string, body map[string]any) ([]json.RawMessage, int, error) {
 	payload, e := json.Marshal(body)
 	if e != nil {
 		return nil, 0, e
 	}
-	req, e := http.NewRequestWithContext(ctx, http.MethodPost, base+ticketHubListPath, bytes.NewReader(payload))
+	listPath := ticketHubListPath
+	if tokenMode(s) {
+		listPath = ticketHubExternalListPath
+	}
+	req, e := http.NewRequestWithContext(ctx, http.MethodPost, base+listPath, bytes.NewReader(payload))
 	if e != nil {
 		return nil, 0, errors.New("平台地址错误")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	if tokenMode(s) {
+		req.Header.Set("Authorization", "Token "+s.Account.Token)
+	}
 	resp, e := s.Client.Do(req)
 	if e != nil {
 		return nil, 0, errors.New("平台请求失败")

@@ -51,6 +51,8 @@ func (s *Service) auth(a model.UpstreamAccount) (Authenticator, error) {
 		return Dora{}, nil
 	case "password":
 		return Password{}, nil
+	case "token":
+		return Token{}, nil
 	case "mock":
 		return Mock{}, nil
 	}
@@ -75,6 +77,13 @@ func (s *Service) Load(ctx context.Context, id uint) (*Session, Authenticator, e
 			return nil, nil, errors.New("上游账号密码解密失败")
 		}
 		a.Password = plain
+	}
+	if a.Token != "" {
+		plain, e := s.Cipher.Decrypt(a.Token)
+		if e != nil {
+			return nil, nil, errors.New("平台 Token 解密失败")
+		}
+		a.Token = plain
 	}
 	if a.CaptchaAPIKey != "" {
 		plain, e := s.Cipher.Decrypt(a.CaptchaAPIKey)
@@ -197,6 +206,8 @@ func (s *Service) Login(ctx context.Context, id uint, automatic bool) error {
 		switch session.Account.Type {
 		case "mock":
 			code = "123456"
+		case "token":
+			// 静态 Token：没有验证码也没有邮件，直接进 verify → Check
 		default:
 			if s.Waiter == nil {
 				return fail(errors.New("邮件监听器未启动"))
