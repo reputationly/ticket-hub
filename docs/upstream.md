@@ -120,6 +120,23 @@ IMAP 与 SMTP 共用用户名和授权码；`tls/smtp_tls` 为 `ssl/starttls/non
 - 采集器 `tickethub`（代维工单）按 `update_time` 增量，`List`/`Detail` 都走同一个列表接口；
 - 平台侧有 **IP 白名单**：需要在平台方放行部署服务器出口 IP（如 `27.18.114.41` → `180.184.100.248:65301`）。
 
+
+### Token 模式（官方外部接口，推荐）
+
+文档《Bullbat 现场代维工单 API 对接-厂商版》规定外部系统用静态 Token：
+
+| 用途 | 方法与路径 | 说明 |
+| --- | --- | --- |
+| 列表 | `POST /api/tickethub/external/ticket/list` | body `{page,size,...}`，返回 `{success,total,data,message}` |
+| 详情 | `GET /api/tickethub/ticket/:id` | 返回完整字段（product/idc/rack/u_position…） |
+| 鉴权 | 请求头 `Authorization: Token <token>` | content-type: application/json |
+
+- token 由平台方颁发（文档写着找 雒新元），**不需要登录、没有验证码**；
+- external 列表字段比内部接口少（没有 product/idc/rack/u_position/ipv4/ipv6，也没有 id 过滤），
+  同步时逐条调 `GET /api/tickethub/ticket/:id` 补全；列表的 `update_time` 用于增量水位；
+- 文档提示该接口额外启用 **RateLimit**，线上采集间隔设为 300 秒；
+- 上游账号类型选 `token`：填 `平台 Base URL` + `API Token`，Token AES-GCM 加密落库、接口只回显 `********`。
+
 ## 采集器与调度
 
 预注册：fault_repair 故障维修、server_offline 服务器下架、server_reconfig 服务器改配、logistics 物流、inspection 机房/服务器巡检、rack_operation 机柜操作、assist 协查、room_access 入室、incident_review 事故复盘、rack_power 机柜上下电、security 安全工单、event 事件、maintenance 维护、change 变更、link_recovery 链路恢复。

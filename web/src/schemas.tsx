@@ -341,6 +341,7 @@ export const resources: Resource[] = [
         options: [
           { value: "dora", label: "Dora（邮箱验证码）" },
           { value: "password", label: "账号密码（Bullbat 等）" },
+          { value: "token", label: "API Token（Bullbat 外部接口）" },
           { value: "mock", label: "Mock（仅开发模式）" },
         ],
       },
@@ -363,6 +364,14 @@ export const resources: Resource[] = [
         hint: "编辑时 ******** 表示保留原密码",
         required: true,
         show: (d) => d.type === "password",
+      },
+      {
+        name: "token",
+        label: "API Token",
+        type: "password",
+        hint: "Bullbat 平台颁发的 external Token；编辑时 ******** 表示保留原值。免登录、免验证码",
+        required: true,
+        show: (d) => d.type === "token",
       },
       {
         name: "captcha_api_base",
@@ -410,14 +419,14 @@ export const resources: Resource[] = [
         name: "iam_base",
         label: "IAM / 平台 Base URL",
         hint: "Dora 填 https://dora.iam.bytedance.com；Bullbat 填平台地址（如 http://<平台IP>:65301）",
-        show: (d) => ["dora", "password"].includes(d.type),
+        show: (d) => ["dora", "password", "token"].includes(d.type),
         required: true,
       },
       {
         name: "business_base",
         label: "业务 Base URL",
         hint: "Dora 必填；Bullbat 留空即可（与上面地址相同）",
-        show: (d) => ["dora", "password"].includes(d.type),
+        show: (d) => ["dora", "password", "token"].includes(d.type),
       },
       {
         name: "check_url",

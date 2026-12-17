@@ -31,6 +31,15 @@ const sampleTicket = `{
   "repair_records": [{"id":1,"detail":"更换网线","create_time":1796628288,"operator":"b"}]
 }`
 
+const sampleTicketFull = `{
+  "id": 3, "sn": "2102315TUP10S8100027", "product": "cloud53-950", "model": "default",
+  "idc": "IDC-SAMPLE-01", "rack": "IDC-SAMPLE-01_2_101-A-07", "u_position": "28",
+  "create_time": 1796636128, "update_time": 1796636196, "source": "Alto",
+  "creator": "creator@example.com", "operator": "operator@example.com",
+  "fault_points": [{"type":"GPU","slot":"GPU","detail":"Clock Downclocking (SW Power Cap)"}],
+  "ticket_stages": [{"name":"create","status":"done"},{"name":"repair_waiting","status":"doing"},{"name":"repairing","status":"todo"},{"name":"finish","status":"todo"}]
+}`
+
 func ticketHubSession(t *testing.T, base string) *upstream.Session {
 	t.Helper()
 	s, e := upstream.NewSession(model.UpstreamAccount{BusinessBase: base}, "", nil)
@@ -153,5 +162,55 @@ func TestTicketHubStageSkipsTodo(t *testing.T) {
 	}
 	if t2.Status != "待处理" {
 		t.Fatalf("status=%q", t2.Status)
+	}
+}
+
+// token 模式：List 走 /api/tickethub/external/ticket/list，Detail 走 GET /api/tickethub/ticket/:id，
+// 请求都带 Authorization: Token；external 列表字段少，明细补全 product/idc/rack/u_position。
+func TestTicketHubTokenModeEndpoints(t *testing.T) {
+	var sawAuth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawAuth = append(sawAuth, r.Header.Get("Authorization"))
+		if r.Header.Get("Authorization") != "Token ext-token-123" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"success":false,"message":"Authorization() invalid"}`))
+			return
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/tickethub/external/ticket/list":
+			// external 列表字段较少（没有 product/idc/rack）
+			_, _ = w.Write([]byte(`{"success":true,"total":1,"message":"success","data":[{"id":3,"sn":"S1","source":"Alto","create_time":1796636128,"update_time":1796636196,"fault_points":[{"type":"GPU","detail":"Clock Downclocking (SW Power Cap)","slot":"GPU"}],"ticket_stages":[{"name":"create","status":"done"},{"name":"finish","status":"todo"}]}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/tickethub/ticket/3":
+			_, _ = w.Write([]byte(`{"success":true,"message":"success","data":` + sampleTicketFull + `}`))
+		default:
+			t.Errorf("未预期的请求 %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	s, e := upstream.NewSession(model.UpstreamAccount{Type: "token", BusinessBase: srv.URL, Token: "ext-token-123"}, "", srv.Client())
+	if e != nil {
+		t.Fatal(e)
+	}
+	rows, e := TicketHub{}.List(context.Background(), s, time.Time{})
+	if e != nil || len(rows) != 1 {
+		t.Fatalf("rows=%d err=%v", len(rows), e)
+	}
+	detail, e := TicketHub{}.Detail(context.Background(), s, "3")
+	if e != nil {
+		t.Fatal(e)
+	}
+	tk, e := TicketHub{}.Normalize(detail)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if tk.Site != "IDC-SAMPLE-01" || tk.Title == "" {
+		t.Fatalf("详情字段未补全：site=%q title=%q", tk.Site, tk.Title)
+	}
+	for _, a := range sawAuth {
+		if a != "Token ext-token-123" {
+			t.Fatalf("Authorization 缺失：%v", sawAuth)
+		}
 	}
 }

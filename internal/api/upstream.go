@@ -190,6 +190,9 @@ func hideUpstream(a model.UpstreamAccount) model.UpstreamAccount {
 	if a.CaptchaAPIKey != "" {
 		a.CaptchaAPIKey = sender.Mask
 	}
+	if a.Token != "" {
+		a.Token = sender.Mask
+	}
 	return a
 }
 
@@ -302,6 +305,42 @@ func (s *Server) saveUpstream(c *gin.Context, old *model.UpstreamAccount) {
 				return
 			}
 			req.CaptchaAPIKey = encrypted
+		}
+	}
+	if req.Type == "token" {
+		// Bullbat 官方对外接口的静态 Token：只要平台地址 + Token。
+		if u, e := url.Parse(req.IAMBase); e != nil || u.Host == "" || u.User != nil || u.Scheme != "http" && u.Scheme != "https" {
+			fail(c, 400, "invalid_request", "平台地址必须是有效的 http(s) URL")
+			return
+		}
+		req.BusinessBase = strings.TrimSpace(req.BusinessBase)
+		if req.BusinessBase == "" {
+			req.BusinessBase = req.IAMBase
+		}
+		switch {
+		case req.Token == sender.Mask:
+			if old == nil {
+				fail(c, 400, "invalid_request", "API Token 不能使用打码值")
+				return
+			}
+			req.Token = old.Token
+		case req.Token == "" && old != nil:
+			req.Token = old.Token
+		case req.Token == "":
+			fail(c, 400, "invalid_request", "请填写 API Token")
+			return
+		default:
+			cipher, e := crypto.New(s.config.Secret)
+			if e != nil {
+				internal(c)
+				return
+			}
+			encrypted, e := cipher.Encrypt(req.Token)
+			if e != nil {
+				internal(c)
+				return
+			}
+			req.Token = encrypted
 		}
 	}
 	if req.Type == "dora" {

@@ -31,25 +31,27 @@ type UpstreamAccount struct {
 	Username string `json:"username" binding:"max=254"`
 	Password string `json:"password"`
 	// 图形验证码识别：OpenAI 兼容的视觉模型接口。三者都填才会自动识别，否则退回人工输入。
-	CaptchaAPIBase string     `json:"captcha_api_base" gorm:"size:254"`
-	CaptchaAPIKey  string     `json:"captcha_api_key"`
-	CaptchaModel   string     `json:"captcha_model" gorm:"size:100"`
-	MailAccountID  uint       `json:"mail_account_id"`
-	Filter         CodeFilter `json:"filter" gorm:"serializer:json;type:text"`
-	IAMBase        string     `json:"iam_base"`
-	BusinessBase   string     `json:"business_base"`
-	CheckURL       string     `json:"check_url"`
-	AccountType    string     `json:"account_type"`
-	Enabled        bool       `json:"enabled"`
-	CookieJar      string     `json:"-" gorm:"type:text"`
-	Challenge      string     `json:"-" gorm:"type:text"`
-	ChallengeAt    *time.Time `json:"-"`
-	State          string     `json:"state"`
-	LastLoginAt    *time.Time `json:"last_login_at"`
-	Failures       int        `json:"failures"`
-	LastError      string     `json:"last_error"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	CaptchaAPIBase string `json:"captcha_api_base" gorm:"size:254"`
+	CaptchaAPIKey  string `json:"captcha_api_key"`
+	CaptchaModel   string `json:"captcha_model" gorm:"size:100"`
+	// 官方对外接口的 API Token（Authorization: Token <token>），与账号密码二选一。
+	Token         string     `json:"token"`
+	MailAccountID uint       `json:"mail_account_id"`
+	Filter        CodeFilter `json:"filter" gorm:"serializer:json;type:text"`
+	IAMBase       string     `json:"iam_base"`
+	BusinessBase  string     `json:"business_base"`
+	CheckURL      string     `json:"check_url"`
+	AccountType   string     `json:"account_type"`
+	Enabled       bool       `json:"enabled"`
+	CookieJar     string     `json:"-" gorm:"type:text"`
+	Challenge     string     `json:"-" gorm:"type:text"`
+	ChallengeAt   *time.Time `json:"-"`
+	State         string     `json:"state"`
+	LastLoginAt   *time.Time `json:"last_login_at"`
+	Failures      int        `json:"failures"`
+	LastError     string     `json:"last_error"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 type MailRule struct {
 	ID            uint      `json:"id" gorm:"primaryKey"`
