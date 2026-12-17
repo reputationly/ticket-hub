@@ -25,6 +25,9 @@ type SMTP struct{ TLSConfig *tls.Config }
 
 const defaultHTML = "<h3>{{.Title}}</h3><div style=\"white-space:pre-wrap\">{{.Content}}</div>"
 
+// DefaultCC 邮件渠道未填「抄送邮箱」时的默认抄送地址。
+const DefaultCC = "ops@example.com"
+
 // messageID 生成唯一 Message-ID；网易、QQ 等收件侧对缺少 Date/Message-ID 的
 // 邮件更容易判为垃圾邮件，取随机失败时退化为纳秒时间戳。
 func messageID(domain string) string {
@@ -94,6 +97,31 @@ func authenticate(client *smtp.Client, host, user, pass, mode string) error {
 	return client.Auth(smtp.PlainAuth("", user, pass, host))
 }
 
+// parseCC 解析抄送地址：支持英文/中文逗号或分号分隔，留空时用 DefaultCC；
+// 与收件人相同的地址自动跳过，避免重复投递。
+func parseCC(raw, to string) ([]*mail.Address, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		raw = DefaultCC
+	}
+	raw = strings.NewReplacer("；", ",", ";", ",").Replace(raw)
+	list, e := mail.ParseAddressList(raw)
+	if e != nil {
+		return nil, errors.New("抄送地址格式错误")
+	}
+	out := make([]*mail.Address, 0, len(list))
+	seen := map[string]bool{strings.ToLower(strings.TrimSpace(to)): true}
+	for _, a := range list {
+		key := strings.ToLower(a.Address)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, a)
+	}
+	return out, nil
+}
+
 func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ uint) error {
 	user := Text(ch.Config, "username")
 	fromRaw := Text(ch.Config, "from")
@@ -114,6 +142,10 @@ func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ u
 	to, e := mail.ParseAddress(d.Email)
 	if e != nil {
 		return errors.New("收件人格式错误")
+	}
+	cc, e := parseCC(Text(ch.Config, "cc"), to.Address)
+	if e != nil {
+		return e
 	}
 	html := Text(ch.Config, "html_template")
 	if html == "" {
@@ -177,11 +209,24 @@ func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ u
 	if e = client.Rcpt(to.Address); e != nil {
 		return errors.New("SMTP 收件人被拒绝")
 	}
+	for _, c := range cc {
+		if e = client.Rcpt(c.Address); e != nil {
+			return errors.New("SMTP 抄送人被拒绝")
+		}
+	}
 	w, e := client.Data()
 	if e != nil {
 		return errors.New("SMTP DATA 失败")
 	}
-	message := "From: " + from.String() + "\r\nTo: " + to.String() + "\r\nSubject: " + mime.QEncoding.Encode("UTF-8", strings.ReplaceAll(strings.ReplaceAll(d.Title, "\r", ""), "\n", "")) + "\r\nDate: " + time.Now().Format(time.RFC1123Z) + "\r\nMessage-ID: " + messageID(addressDomain(from.Address)) + "\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+	ccHeader := ""
+	if len(cc) > 0 {
+		parts := make([]string, 0, len(cc))
+		for _, c := range cc {
+			parts = append(parts, c.String())
+		}
+		ccHeader = "Cc: " + strings.Join(parts, ", ") + "\r\n"
+	}
+	message := "From: " + from.String() + "\r\nTo: " + to.String() + "\r\n" + ccHeader + "Subject: " + mime.QEncoding.Encode("UTF-8", strings.ReplaceAll(strings.ReplaceAll(d.Title, "\r", ""), "\n", "")) + "\r\nDate: " + time.Now().Format(time.RFC1123Z) + "\r\nMessage-ID: " + messageID(addressDomain(from.Address)) + "\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
 	encoded := base64.StdEncoding.EncodeToString(body.Bytes())
 	for len(encoded) > 76 {
 		message += encoded[:76] + "\r\n"

@@ -27,7 +27,8 @@ type fakeServer struct {
 	addr     string
 	tls      *tls.Config
 	messages <-chan string
-	used     <-chan string // 实际用到的认证机制
+	used     <-chan string   // 实际用到的认证机制
+	rcpts    <-chan []string // 每封消息的 RCPT 收件人（含抄送）
 }
 
 func startFakeSMTP(t *testing.T, o fakeOpts) fakeServer {
@@ -50,6 +51,7 @@ func startFakeSMTP(t *testing.T, o fakeOpts) fakeServer {
 	t.Cleanup(func() { _ = listener.Close() })
 	messages := make(chan string, 1)
 	used := make(chan string, 1)
+	rcptCh := make(chan []string, 1)
 	mark := func(mech string) {
 		select {
 		case used <- mech:
@@ -67,6 +69,7 @@ func startFakeSMTP(t *testing.T, o fakeOpts) fakeServer {
 			conn = tls.Server(conn, serverTLS)
 		}
 		reader := bufio.NewReader(conn)
+		var rcpts []string
 		_, _ = fmt.Fprint(conn, "220 local SMTP\r\n")
 		for {
 			line, e := reader.ReadString('\n')
@@ -117,7 +120,15 @@ func startFakeSMTP(t *testing.T, o fakeOpts) fakeServer {
 				} else {
 					_, _ = fmt.Fprint(conn, "235 auth ok\r\n")
 				}
-			case strings.HasPrefix(line, "MAIL FROM"), strings.HasPrefix(line, "RCPT TO"):
+			case strings.HasPrefix(line, "MAIL FROM"):
+				rcpts = nil
+				if o.reject {
+					_, _ = fmt.Fprint(conn, "550 rejected\r\n")
+				} else {
+					_, _ = fmt.Fprint(conn, "250 ok\r\n")
+				}
+			case strings.HasPrefix(line, "RCPT TO"):
+				rcpts = append(rcpts, strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(line, "RCPT TO:"), "RCPT TO: ")))
 				if o.reject {
 					_, _ = fmt.Fprint(conn, "550 rejected\r\n")
 				} else {
@@ -137,6 +148,10 @@ func startFakeSMTP(t *testing.T, o fakeOpts) fakeServer {
 					data.WriteString(line)
 				}
 				messages <- data.String()
+				select {
+				case rcptCh <- append([]string(nil), rcpts...):
+				default:
+				}
 				_, _ = fmt.Fprint(conn, "250 queued\r\n")
 			case strings.HasPrefix(line, "QUIT"):
 				_, _ = fmt.Fprint(conn, "221 bye\r\n")
@@ -146,7 +161,7 @@ func startFakeSMTP(t *testing.T, o fakeOpts) fakeServer {
 			}
 		}
 	}()
-	return fakeServer{addr: listener.Addr().String(), tls: clientTLS, messages: messages, used: used}
+	return fakeServer{addr: listener.Addr().String(), tls: clientTLS, messages: messages, used: used, rcpts: rcptCh}
 }
 
 func fakeSMTP(t *testing.T, mode string, reject bool) (string, *tls.Config, <-chan string) {
@@ -280,4 +295,52 @@ func TestResolveTLS(t *testing.T) {
 			t.Fatalf("mode=%q port=%q => %q，期望 %q", tc.mode, tc.port, got, tc.want)
 		}
 	}
+}
+
+// 邮件渠道抄送：默认抄到 ops@example.com，可配置多个（逗号/分号分隔），
+// 收件人自己、重复地址不重复投递。
+func TestSMTPCC(t *testing.T) {
+	ctx := context.Background()
+	t.Run("默认抄送", func(t *testing.T) {
+		f := startFakeSMTP(t, fakeOpts{mode: "none", mechs: "PLAIN LOGIN"})
+		host, port, _ := net.SplitHostPort(f.addr)
+		cfg := map[string]any{"host": host, "port": port, "from": "from@example.com", "tls": "none"}
+		if e := (&SMTP{f.tls}).Send(ctx, model.Channel{Config: cfg}, model.Delivery{Email: "to@example.com", Title: "工单提醒", Content: "内容"}, 0); e != nil {
+			t.Fatal(e)
+		}
+		msg := <-f.messages
+		if !strings.Contains(msg, "Cc: <ops@example.com>") {
+			t.Fatalf("邮件头缺默认抄送：%s", msg)
+		}
+		rcpts := <-f.rcpts
+		if len(rcpts) != 2 || !strings.Contains(strings.Join(rcpts, ","), "ops@example.com") {
+			t.Fatalf("RCPT 缺抄送：%v", rcpts)
+		}
+	})
+
+	t.Run("可配置多个", func(t *testing.T) {
+		f := startFakeSMTP(t, fakeOpts{mode: "none", mechs: "PLAIN LOGIN"})
+		host, port, _ := net.SplitHostPort(f.addr)
+		cfg := map[string]any{"host": host, "port": port, "from": "from@example.com", "tls": "none",
+			"cc": "a@example.com, b@example.com；A@example.com; to@example.com"}
+		if e := (&SMTP{f.tls}).Send(ctx, model.Channel{Config: cfg}, model.Delivery{Email: "to@example.com", Title: "工单提醒", Content: "内容"}, 0); e != nil {
+			t.Fatal(e)
+		}
+		msg := <-f.messages
+		rcpts := <-f.rcpts
+		if len(rcpts) != 3 {
+			t.Fatalf("应投递给 to+a+b（去重、跳过收件人），实际=%v", rcpts)
+		}
+		if strings.Contains(msg, "Cc: <to@example.com>") || !strings.Contains(msg, "a@example.com") || !strings.Contains(msg, "b@example.com") {
+			t.Fatalf("Cc 头不符：%s", msg)
+		}
+	})
+
+	t.Run("地址非法要报错", func(t *testing.T) {
+		s := &SMTP{}
+		cfg := map[string]any{"host": "127.0.0.1", "port": "1", "from": "from@example.com", "cc": "not-an-email"}
+		if e := s.Send(ctx, model.Channel{Config: cfg}, model.Delivery{Email: "to@example.com"}, 0); e == nil || !strings.Contains(e.Error(), "抄送") {
+			t.Fatalf("错误=%v", e)
+		}
+	})
 }

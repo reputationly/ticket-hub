@@ -135,6 +135,12 @@ const channelFields: Field[] = [
     show: (d) => d.type === "sms_aliyun",
   },
   {
+    name: "config.cc",
+    label: "抄送邮箱（CC）",
+    hint: "收到告警后同步抄送，多个用逗号分隔；留空默认 ops@example.com",
+    show: (d) => d.type === "email",
+  },
+  {
     name: "config.host",
     label: "SMTP 主机",
     required: true,
@@ -559,7 +565,7 @@ export const resources: Resource[] = [
     description: "将重要变化送达正确的地方。密钥加密保存，支持独立测试。",
     icon: <NotificationOutlined />,
     endpoint: "/admin/channels",
-    defaults: { enabled: true, type: "inapp", config: {} },
+    defaults: { enabled: true, type: "inapp", config: { cc: "ops@example.com" } },
     fields: [
       name,
       {

@@ -25,7 +25,7 @@ type CodeFilter struct {
 type UpstreamAccount struct {
 	ID    uint   `json:"id" gorm:"primaryKey"`
 	Name  string `json:"name" binding:"required,max=100"`
-	Type  string `json:"type" binding:"required,oneof=dora mock password"`
+	Type  string `json:"type" binding:"required,oneof=dora mock password token"`
 	Email string `json:"email" binding:"omitempty,email"`
 	// 账号密码型平台（如 Bullbat 代维工单平台）：Email 可为空，用 Username/Password 登录。
 	Username string `json:"username" binding:"max=254"`
