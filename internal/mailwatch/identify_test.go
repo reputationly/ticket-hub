@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"strings"
@@ -151,6 +152,9 @@ func TestDialSurfacesServerReason(t *testing.T) {
 			}
 			if strings.EqualFold(fields[1], "LOGIN") {
 				_, _ = fmt.Fprintf(conn, "%s NO [AUTHENTICATIONFAILED] Unsafe Login. Please contact kefu@188.com for help\r\n", fields[0])
+				// 不要马上关：客户端可能还没把这一行读走就读到 EOF（CI 上偶发 connection closed）。
+				// 等客户端主动断开（或截止时间到）再关闭连接。
+				_, _ = io.Copy(io.Discard, reader)
 				return
 			}
 			_, _ = fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1\r\n%s OK done\r\n", fields[0])
