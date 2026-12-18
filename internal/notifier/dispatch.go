@@ -155,6 +155,10 @@ func (s *Service) Dispatch(ctx context.Context, eventID uint) error {
 			if !sub.Enabled || !Matches(model.Conditions{Kinds: sub.Kinds, Sites: sub.Sites, EventTypes: sub.EventTypes}, ticket, event) {
 				continue
 			}
+			// 订阅没有状态白名单，这里兜底：终态（已完成/已取消…）的工单不再提醒
+			if IsTerminalStatus(ticket.Status) {
+				continue
+			}
 			add(sub.UserID, sub.Channels, "")
 			if sub.MentionInGroup && !Quiet(sub, now, Urgent(ticket)) {
 				if u, ok := byUser[sub.UserID]; ok {

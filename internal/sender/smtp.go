@@ -147,6 +147,10 @@ func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ u
 	if e != nil {
 		return e
 	}
+	if d.Test {
+		// 手动测试只发本人，不抄送 ops@example.com
+		cc = nil
+	}
 	html := Text(ch.Config, "html_template")
 	if html == "" {
 		html = defaultHTML

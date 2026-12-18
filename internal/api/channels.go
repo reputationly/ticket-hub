@@ -113,7 +113,7 @@ func (s *Server) testChannel(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	d := model.Delivery{UserID: req.UserID, Phone: req.Phone, Email: req.Email, Title: req.Title, Content: req.Content, MentionMobiles: req.MentionMobiles, MentionOpenIDs: req.MentionOpenIDs}
+	d := model.Delivery{UserID: req.UserID, Phone: req.Phone, Email: req.Email, Title: req.Title, Content: req.Content, MentionMobiles: req.MentionMobiles, MentionOpenIDs: req.MentionOpenIDs, Test: true}
 	if d.Title == "" {
 		d.Title = "工单中心测试通知"
 	}
@@ -141,6 +141,7 @@ func (s *Server) testChannel(c *gin.Context) {
 	d.Variables = notifier.TemplateVariables(model.Ticket{Title: d.Title, Status: "测试", Kind: "test", Site: "测试机房", UpstreamID: "TEST", Node: "测试", Assignee: "测试", Priority: "normal"}, "ticket.created", "")
 	// 测试消息的工单类型显示成中文，避免短信里出现 "test"
 	d.Variables["kind_name"] = "测试类型"
+	d.Variables["kind_short"] = "测试类型"
 	job := model.NotifyJob{DedupeKey: "test:" + randomID(), UserID: d.UserID, ChannelID: ch.ID, ChannelType: ch.Type, Delivery: d, Status: "pending", NextAttemptAt: s.notify.Now()}
 	e := s.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		if e := tx.Create(&job).Error; e != nil {

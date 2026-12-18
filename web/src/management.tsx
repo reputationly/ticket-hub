@@ -486,7 +486,9 @@ export function ResourcePage({ resource: r }: { resource: Resource }) {
             users: (users.items || [])
               .filter((u) => u.enabled)
               .map((u) => ({
-                label: u.display_name || u.username,
+                label:
+                  (u.display_name || u.username) +
+                  (u.email || u.phone ? "" : "（⚠ 未填联系方式）"),
                 value: u.id,
               })),
             groups: (channels.items || [])

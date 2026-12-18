@@ -31,6 +31,7 @@ func (s *Server) notificationRoutes(secured, admin *gin.RouterGroup) {
 	secured.GET("/notifications/stream", s.notificationStream)
 	secured.GET("/me/subscription", s.getSubscription)
 	secured.PUT("/me/subscription", s.putSubscription)
+	secured.POST("/me/subscription/test", s.testSubscription)
 	secured.PUT("/me/profile", s.putProfile)
 	admin.GET("/channels", s.channels)
 	admin.POST("/channels", s.createChannel)
