@@ -335,3 +335,33 @@ func TestTemplateVariablesKeys(t *testing.T) {
 		t.Fatalf("link=%q", vars["link"])
 	}
 }
+
+// 告警邮件模板的富字段：tickethub 原始数据摊平成 .Fields.*，可读且不会 missingkey 报错。
+func TestTemplateFieldsForTickethub(t *testing.T) {
+	tk := model.Ticket{ID: 9, Kind: "tickethub", UpstreamID: "3", Title: "cloud53-950｜GPU ...", Status: "待处理", Site: "IDC-SAMPLE-01",
+		Raw: json.RawMessage(`{"sn":"S1","product":"cloud53-950","model":"default","idc":"IDC-SAMPLE-01","rack":"R-01","u_position":"28","creator":"creator@example.com","operator":"operator@example.com","create_time":1796636128,"fault_points":[{"type":"GPU","detail":"Clock Downclocking","slot":"GPU","desc":"test","sn":"FS1","pn":"FP1","manufacturer":"FM1"}]}`)}
+	out, e := Render("{{.Fields.sn}}|{{.Fields.fault_type}}|{{.Fields.fault_detail}}|{{.Fields.fault_slot}}|{{.Fields.fault_desc}}|{{.Fields.fault_sn}}|{{.Fields.fault_pn}}|{{.Fields.fault_manufacturer}}|{{.Fields.creator}}|{{.KindName}}|{{.EventName}}",
+		tk, model.TicketEvent{Type: "ticket.created"}, "https://ticket.example.com")
+	if e != nil {
+		t.Fatal(e)
+	}
+	want := "S1|GPU|Clock Downclocking|GPU|test|FS1|FP1|FM1|creator@example.com|代维工单|新建工单"
+	if out != want {
+		t.Fatalf("模板输出=%q\n期望=%q", out, want)
+	}
+
+	// create_time 是 Unix 秒，应转成可读时间并保留 _ts
+	out2, e := Render("{{.Fields.create_time}}|{{.Fields.create_time_ts}}", tk, model.TicketEvent{Type: "ticket.created"}, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(out2, "|1796636128") || strings.Contains(out2, "|") == false || strings.HasPrefix(out2, "1796636128") {
+		t.Fatalf("create_time 未格式化：%q", out2)
+	}
+
+	// 其它类型没有这些字段也不能报错（空串）
+	other := model.Ticket{ID: 1, Kind: "link_recovery", Title: "链路恢复", Status: "进行中"}
+	if _, e = Render("{{.Fields.sn}}{{.Fields.fault_detail}}{{.Fields.creator}}", other, model.TicketEvent{Type: "ticket.created"}, ""); e != nil {
+		t.Fatalf("缺字段的工单不应报错：%v", e)
+	}
+}

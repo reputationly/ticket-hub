@@ -30,7 +30,7 @@
 {"name":"维修待领","enabled":true,"conditions":{"kinds":["repair"],"statuses":["待认领"],"sites":["北京"],"keyword":"服务器","event_types":["ticket.created"]},"actions":{"user_ids":[1],"group_channel_ids":[],"personal_channels":["inapp","email"],"template":"{{.Ticket.Title}} {{.Event.Type}} {{.Link}}"}}
 ```
 
-条件列表为空表示不限，关键词匹配标题或上游编号。规则与启用的订阅独立匹配并合并，按用户/渠道实例和群实例去重；规则按 ID 递增，同目标首次匹配的模板优先。模板使用 Go `text/template`，可用 `.Ticket/.Event/.Link`，Link 来自站点 `public_url`；空模板使用中文默认模板。模板限制 16KB，渲染结果限制 64KB。
+条件列表为空表示不限，关键词匹配标题或上游编号。规则与启用的订阅独立匹配并合并，按用户/渠道实例和群实例去重；规则按 ID 递增，同目标首次匹配的模板优先。模板使用 Go `text/template`，可用 `.Ticket/.Event/.Link`，另有 `.KindName`/`.EventName`（中文名）和 `.Fields.<字段>`（扁平化的可读字段：`sn/product/model/idc/rack/u_position/creator/operator/create_time/update_time/fault_type/fault_detail/fault_slot/fault_desc/fault_sn/fault_pn/fault_manufacturer/ipv4/ipv6/source` 等，缺的字段为空串）；Link 来自站点 `public_url`；空模板使用中文默认模板。模板限制 16KB，渲染结果限制 64KB。
 
 订阅字段：`enabled/kinds/sites/event_types/channels/quiet_start/quiet_end/timezone/urgent_bypass/mention_in_group`。`channels` 只能选择管理员已启用的 `sms_aliyun/email/inapp`（也接受 `sms` 别名）。免打扰使用 `HH:MM`、含开始不含结束、支持跨午夜；相同开始结束表示全天。时区建议设 `Asia/Shanghai`，未填使用服务本地时区。紧急优先级为 `urgent/critical/p0/p1/紧急`。
 
@@ -43,7 +43,7 @@
 | type | config |
 | --- | --- |
 | `sms_aliyun` | `access_key_id/access_key_secret/sign_name/template_code/template_params`，映射如 `{"name":"title","state":"status"}` |
-| `email` | `host/port/username/password/from/tls/auth/html_template`；tls 为 `ssl/starttls/none`（留空按端口推断），auth 为 `auto/plain/login`（网易等只支持 AUTH LOGIN），`from` 留空回落 `username`；HTML 模板使用 `.Title/.Content/.TicketID` 等 Delivery 字段并自动 HTML 转义。详见 [邮箱与 SMTP 配置](smtp.md) |
+| `email` | `host/port/username/password/from/tls/auth/html_template/cc`；tls 为 `ssl/starttls/none`（留空按端口推断），auth 为 `auto/plain/login`（网易等只支持 AUTH LOGIN），`from` 留空回落 `username`；HTML 模板使用 `.Title/.Content/.TicketID` 等 Delivery 字段并自动 HTML 转义。详见 [邮箱与 SMTP 配置](smtp.md) |
 | `wecom_bot` | `webhook`，Markdown 正文；手机号 @ 使用补充 text 消息的 `mentioned_mobile_list`（企微 Markdown 不支持此字段），两条请求都计入限额 |
 | `feishu_bot` | `webhook/secret`，交互卡片；有 open_id 时 @，无标识时显示名字文本；可选 HMAC-SHA256 签名 |
 | `inapp` | `{}`，DB 持久消息与 cache Pub/Sub |
