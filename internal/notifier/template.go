@@ -77,6 +77,24 @@ func timeText(t *time.Time) string {
 	return t.Format("2006-01-02 15:04:05")
 }
 
+// fieldText 取 map 里的标量文本（不存在或非标量返回空串）。
+func fieldText(m map[string]any, key string) string {
+	if v, ok := m[key]; ok {
+		if s, ok := scalarText(v); ok {
+			return s
+		}
+	}
+	return ""
+}
+
+// unixText 把 map 里的 Unix 秒转成本地可读时间，非法/缺失返回空串。
+func unixText(v any) string {
+	if f, ok := v.(float64); ok && f > 0 {
+		return time.Unix(int64(f), 0).Format("2006-01-02 15:04:05")
+	}
+	return ""
+}
+
 func scalarText(v any) (string, bool) {
 	switch x := v.(type) {
 	case string:
@@ -128,6 +146,71 @@ func templateFields(t model.Ticket, e model.TicketEvent, link string) map[string
 					}
 				}
 			}
+			// 全部故障点（可能多个）拼成文本；同时记个数
+			if fps, ok := m["fault_points"].([]any); ok && len(fps) > 0 {
+				f["fault_count"] = strconv.Itoa(len(fps))
+				var lines []string
+				for i, item := range fps {
+					fp, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					line := fmt.Sprintf("%d. %s - %s", i+1, fieldText(fp, "type"), fieldText(fp, "detail"))
+					if v := fieldText(fp, "slot"); v != "" {
+						line += "（槽位 " + v + "）"
+					}
+					if v := fieldText(fp, "desc"); v != "" {
+						line += "：" + v
+					}
+					var parts []string
+					if v := fieldText(fp, "sn"); v != "" {
+						parts = append(parts, "SN "+v)
+					}
+					if v := fieldText(fp, "pn"); v != "" {
+						parts = append(parts, "PN "+v)
+					}
+					if v := fieldText(fp, "manufacturer"); v != "" {
+						parts = append(parts, "厂商 "+v)
+					}
+					if len(parts) > 0 {
+						line += "（" + strings.Join(parts, "，") + "）"
+					}
+					lines = append(lines, line)
+				}
+				f["faults"] = strings.Join(lines, "\n")
+			}
+			// 维修记录：每行「时间 操作人：内容」
+			if recs, ok := m["repair_records"].([]any); ok && len(recs) > 0 {
+				var lines []string
+				for _, item := range recs {
+					rm, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					line := strings.TrimSpace(fieldText(rm, "operator") + "：" + fieldText(rm, "detail"))
+					if ts := unixText(rm["create_time"]); ts != "" {
+						line = ts + " " + line
+					}
+					lines = append(lines, line)
+				}
+				f["repair_records"] = strings.Join(lines, "\n")
+			}
+			// 操作日志：每行「时间 类型 操作人：内容」
+			if logs, ok := m["ticket_logs"].([]any); ok && len(logs) > 0 {
+				var lines []string
+				for _, item := range logs {
+					lm, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					line := strings.TrimSpace(fieldText(lm, "operate_type") + " " + fieldText(lm, "operator") + "：" + fieldText(lm, "detail"))
+					if ts := unixText(lm["create_time"]); ts != "" {
+						line = ts + " " + line
+					}
+					lines = append(lines, line)
+				}
+				f["ticket_logs"] = strings.Join(lines, "\n")
+			}
 			// Unix 秒转可读时间（同时也留一份原值）
 			for _, k := range []string{"create_time", "update_time"} {
 				if v, ok := m[k].(float64); ok && v > 0 {
@@ -141,7 +224,7 @@ func templateFields(t model.Ticket, e model.TicketEvent, link string) map[string
 	// 固定把常用字段名补齐，模板 missingkey=error 时不会因为缺字段而失败
 	for _, k := range []string{"sn", "product", "model", "idc", "rack", "u_position", "source", "creator", "operator",
 		"ipv4", "ipv6", "fault_type", "fault_detail", "fault_slot", "fault_desc", "fault_sn", "fault_pn", "fault_manufacturer",
-		"create_time", "update_time"} {
+		"create_time", "update_time", "fault_count", "faults", "repair_records", "ticket_logs"} {
 		if _, ok := f[k]; !ok {
 			f[k] = ""
 		}

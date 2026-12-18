@@ -365,3 +365,18 @@ func TestTemplateFieldsForTickethub(t *testing.T) {
 		t.Fatalf("缺字段的工单不应报错：%v", e)
 	}
 }
+
+// 详细模板的附加字段：全部故障点、维修记录、操作日志。
+func TestTemplateExtraFields(t *testing.T) {
+	tk := model.Ticket{ID: 9, Kind: "tickethub", UpstreamID: "3", Title: "T", Status: "待处理",
+		Raw: json.RawMessage(`{"fault_points":[{"type":"GPU","detail":"Clock Downclocking","slot":"GPU","desc":"test"},{"type":"NIC","detail":"Link down","slot":"eth0"}],"repair_records":[{"detail":"更换网线","create_time":1796636192,"operator":"alto"}],"ticket_logs":[{"operate_type":"create","detail":"create ticket","operator":"cre@example.com","create_time":1796636128}]}`)}
+	out, e := Render("{{.Fields.fault_count}}|{{.Fields.faults}}|{{.Fields.repair_records}}|{{.Fields.ticket_logs}}", tk, model.TicketEvent{Type: "ticket.created"}, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []string{"2|", "1. GPU - Clock Downclocking（槽位 GPU）：test", "2. NIC - Link down（槽位 eth0）", "alto：更换网线", "create cre@example.com：create ticket"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("缺 %q：\n%s", want, out)
+		}
+	}
+}
