@@ -376,11 +376,32 @@ func (s *Service) failure(ctx context.Context, id uint, cause error) error {
 	}
 	return nil
 }
+
+// lockRetry 短暂等待锁：采集同步（每 ~11 秒 Ensure→check）会和上游账号保活（每分钟一次）
+// 周期性撞上同一把 upstream-login:<id> 锁。短暂重试就能等到对方完成，不至于把一轮正常同步记成失败。
+func (s *Service) lockRetry(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		token, e := s.Cache.Lock(ctx, key, ttl)
+		if e == nil {
+			return token, nil
+		}
+		if !errors.Is(e, cache.ErrLock) || time.Now().After(deadline) {
+			return "", e
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 func (s *Service) check(ctx context.Context, id uint) (*Session, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	key := fmt.Sprintf("upstream-login:%d", id)
-	lock, e := s.Cache.Lock(ctx, key, time.Minute)
+	lock, e := s.lockRetry(ctx, key, time.Minute)
 	if e != nil {
 		return nil, e
 	}
@@ -430,7 +451,9 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ticker.C:
 			var accounts []model.UpstreamAccount
 			_ = s.DB.WithContext(ctx).Model(&model.UpstreamAccount{}).Where("state IN ? AND updated_at < ?", []string{Sending, Waiting, LoggingIn}, time.Now().Add(-12*time.Minute)).Update("state", Expired).Error
-			if s.DB.WithContext(ctx).Where("enabled = ? AND state IN ? AND failures < ?", true, []string{Online, Expired, Failed}, 3).Find(&accounts).Error != nil {
+			// 只对「失效/失败」的账号做保活重试；在线账号由采集器同步时的 Ensure→check 覆盖，
+			// 否则每分钟的保活会和 10 秒轮询抢同一把 upstream-login 锁。
+			if s.DB.WithContext(ctx).Where("enabled = ? AND state IN ? AND failures < ?", true, []string{Expired, Failed}, 3).Find(&accounts).Error != nil {
 				continue
 			}
 			for _, a := range accounts {
