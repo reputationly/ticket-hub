@@ -328,6 +328,9 @@ func TestTemplateVariablesKeys(t *testing.T) {
 		}
 	}
 	// 短信里要中文类型名，不是英文代号
+	if vars["kind_short"] != "链路恢复" {
+		t.Fatalf("kind_short=%q", vars["kind_short"])
+	}
 	if vars["kind"] != "link_recovery" || vars["kind_name"] != "链路恢复" {
 		t.Fatalf("kind=%q kind_name=%q", vars["kind"], vars["kind_name"])
 	}

@@ -222,10 +222,12 @@ func (s *Service) Dispatch(ctx context.Context, eventID uint) error {
 // 避免某条链路漏字段（曾出现过测试接口缺 kind_name 导致短信发送失败）。
 func TemplateVariables(t model.Ticket, eventType, publicURL string) map[string]string {
 	return map[string]string{
-		"title":       t.Title,
-		"status":      t.Status,
-		"kind":        t.Kind,
-		"kind_name":   collector.Name(t.Kind),
+		"title":     t.Title,
+		"status":    t.Status,
+		"kind":      t.Kind,
+		"kind_name": collector.Name(t.Kind),
+		// kind_short：去掉「工单」后缀的短名（代维工单→代维），给「您有新的${kind_name}工单」这类已审核模板用，避免「代维工单工单」
+		"kind_short":  strings.TrimSuffix(collector.Name(t.Kind), "工单"),
 		"site":        t.Site,
 		"upstream_id": t.UpstreamID,
 		"node":        t.Node,
