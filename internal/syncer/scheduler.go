@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,6 +104,19 @@ func Backoff(failures int) time.Duration {
 	}
 	return delay
 }
+
+// errorSummary 把底层错误压成一行、截断后写入 sync_logs.error，便于排查（此前只写笼统文案）。
+func errorSummary(e error) string {
+	if e == nil {
+		return ""
+	}
+	text := strings.TrimSpace(strings.ReplaceAll(e.Error(), "\n", " "))
+	if r := []rune(text); len(r) > 300 {
+		text = string(r[:300]) + "…"
+	}
+	return text
+}
+
 func (s *Scheduler) Sync(ctx context.Context, kind, source string) (model.SyncLog, error) {
 	ctx, cancel := context.WithTimeout(ctx, 11*time.Minute)
 	defer cancel()
@@ -196,14 +210,21 @@ func (s *Scheduler) Sync(ctx context.Context, kind, source string) (model.SyncLo
 	values := map[string]any{}
 	next := finished.Add(Interval(cfg, finished))
 	if e != nil {
-		log.Error = "同步失败，请检查会话和采集器配置"
-		if errors.Is(e, collector.ErrUnimplemented) {
-			log.Error = collector.ErrUnimplemented.Error()
-		}
-		values["last_error"] = log.Error
-		values["failures"] = cfg.Failures + 1
-		if delay := Backoff(cfg.Failures + 1); delay > next.Sub(finished) {
-			next = finished.Add(delay)
+		if errors.Is(e, cache.ErrLock) {
+			// 等待了几秒仍拿不到 upstream-login 锁（例如正在登录/保活）：本轮静默跳过，
+			// 不算失败、不写错误，下一拍再试。
+			values["last_error"] = ""
+			values["failures"] = cfg.Failures
+		} else {
+			log.Error = "同步失败：" + errorSummary(e)
+			if errors.Is(e, collector.ErrUnimplemented) {
+				log.Error = collector.ErrUnimplemented.Error()
+			}
+			values["last_error"] = log.Error
+			values["failures"] = cfg.Failures + 1
+			if delay := Backoff(cfg.Failures + 1); delay > next.Sub(finished) {
+				next = finished.Add(delay)
+			}
 		}
 	} else {
 		values["last_error"] = ""

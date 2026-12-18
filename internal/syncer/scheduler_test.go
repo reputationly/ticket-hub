@@ -173,3 +173,45 @@ func TestIntervalsAndValidation(t *testing.T) {
 		t.Fatal("非法间隔")
 	}
 }
+
+type errAccounts struct{ err error }
+
+func (a *errAccounts) Ensure(context.Context, uint) (*upstream.Session, error) {
+	return nil, a.err
+}
+func (a *errAccounts) Login(context.Context, uint, bool) error { return nil }
+
+// 底层错误要写进 sync_logs.error（以前只写笼统文案）；锁冲突则静默跳过本轮、不算失败。
+func TestSyncErrorDetailAndLockSkip(t *testing.T) {
+	s, _ := fixture(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return now }
+	s.Registry.Register(&fakeCollector{Stub: collector.Stub{Type: "fault_repair"}})
+	s.DB.Model(&model.Collector{}).Where("kind = ?", "fault_repair").Updates(map[string]any{"enabled": true, "upstream_account_id": 1})
+
+	s.Upstream = &errAccounts{err: errors.New("平台返回 HTTP 429 Too Many Requests")}
+	log, e := s.Sync(ctx, "fault_repair", "manual")
+	if e == nil {
+		t.Fatal("应返回错误")
+	}
+	if !strings.Contains(log.Error, "429") {
+		t.Fatalf("真实错误未写入 sync_logs：%q", log.Error)
+	}
+	var cfg model.Collector
+	s.DB.First(&cfg, "kind = ?", "fault_repair")
+	if cfg.Failures != 1 {
+		t.Fatalf("failures=%d", cfg.Failures)
+	}
+
+	now = now.Add(time.Hour)
+	s.Upstream = &errAccounts{err: cache.ErrLock}
+	log2, _ := s.Sync(ctx, "fault_repair", "manual")
+	if log2.Error != "" {
+		t.Fatalf("锁冲突应静默跳过，error=%q", log2.Error)
+	}
+	s.DB.First(&cfg, "kind = ?", "fault_repair")
+	if cfg.Failures != 1 {
+		t.Fatalf("锁冲突不应累计 failures：%d", cfg.Failures)
+	}
+}
