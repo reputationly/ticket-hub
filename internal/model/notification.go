@@ -103,6 +103,8 @@ type Delivery struct {
 	MentionOpenIDs []string          `json:"mention_open_ids"`
 	MentionNames   []string          `json:"mention_names"`
 	Variables      map[string]string `json:"variables"`
+	// Test=true 为手动测试通知：邮件渠道不抄送 CC（真实告警才会抄送）。
+	Test bool `json:"test,omitempty"`
 }
 type NotifyJob struct {
 	ID            uint       `json:"id" gorm:"primaryKey"`

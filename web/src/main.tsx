@@ -41,6 +41,7 @@ import {
   type User,
 } from "./api";
 import { Hub, useHub } from "./context";
+import { ContactGate } from "./ContactGate";
 import { useMobile } from "./common";
 import { resources } from "./schemas";
 import "dayjs/locale/zh-cn";
@@ -199,6 +200,7 @@ function Application() {
                 }}
               >
                 <Shell />
+                <ContactGate />
               </Hub.Provider>
             ) : (
               <Navigate to="/login" replace />

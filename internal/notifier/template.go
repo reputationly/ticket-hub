@@ -231,6 +231,16 @@ func templateFields(t model.Ticket, e model.TicketEvent, link string) map[string
 	}
 	return f
 }
+
+// terminalStatuses 终态：这些状态的工单不再触发个人订阅提醒。
+// （管理员规则另有状态白名单，如 tickethub 的 待处理/待维修/维修中。）
+var terminalStatuses = map[string]bool{
+	"已完成": true, "已取消": true, "已撤销": true, "已终止": true, "已关闭": true, "已失败": true,
+}
+
+// IsTerminalStatus 判断工单状态是否为终态（不再需要提醒）。
+func IsTerminalStatus(status string) bool { return terminalStatuses[status] }
+
 func includes(list []string, value string) bool {
 	if len(list) == 0 {
 		return true

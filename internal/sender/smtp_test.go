@@ -344,3 +344,18 @@ func TestSMTPCC(t *testing.T) {
 		}
 	})
 }
+
+// 手动测试通知（Delivery.Test=true）不抄送；真实告警才 CC。
+func TestSMTPTestDeliverySkipsCC(t *testing.T) {
+	f := startFakeSMTP(t, fakeOpts{mode: "none", mechs: "PLAIN LOGIN"})
+	host, port, _ := net.SplitHostPort(f.addr)
+	cfg := map[string]any{"host": host, "port": port, "from": "from@example.com", "tls": "none", "cc": "support_e@huawei.com"}
+	if e := (&SMTP{f.tls}).Send(context.Background(), model.Channel{Config: cfg}, model.Delivery{Email: "to@example.com", Title: "测试", Content: "c", Test: true}, 0); e != nil {
+		t.Fatal(e)
+	}
+	msg := <-f.messages
+	rcpts := <-f.rcpts
+	if strings.Contains(msg, "Cc:") || len(rcpts) != 1 {
+		t.Fatalf("测试通知不应抄送：rcpts=%v\n%s", rcpts, msg)
+	}
+}

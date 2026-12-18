@@ -179,3 +179,53 @@ func TestSSE(t *testing.T) {
 	}
 	cancel()
 }
+
+// 用户自己按订阅里勾选的提醒渠道发测试通知：Test=true（不 CC），且订阅关闭/没勾渠道时拒绝。
+func TestSubscriptionTestNotification(t *testing.T) {
+	f, _ := notificationFixture(t)
+	admin := loginAs(t, f.router, "admin", testPassword)
+	create(t, f, admin, "test_ops", "user")
+	member := loginAs(t, f.router, "test_ops", testPassword)
+	status(t, request(t, f.router, "PUT", "/api/me/profile", `{"phone":"13800000000","email":"ops@example.com"}`, member), 200)
+	if e := f.db.Create(&model.Channel{Name: "邮件", Type: "email", Enabled: true, Config: map[string]any{"host": "smtp.example.com", "port": "465", "tls": "ssl", "cc": "support_e@huawei.com"}}).Error; e != nil {
+		t.Fatal(e)
+	}
+
+	// 新用户没有订阅记录时默认开启（默认 enabled=true）
+	w := request(t, f.router, "GET", "/api/me/subscription", "", member)
+	status(t, w, 200)
+	if !strings.Contains(w.Body.String(), `"enabled":true`) {
+		t.Fatalf("默认应开启个人订阅：%s", w.Body.String())
+	}
+
+	// 未保存订阅 → 拒绝
+	status(t, request(t, f.router, "POST", "/api/me/subscription/test", `{}`, member), 400)
+
+	// 保存了但没有勾渠道 → 拒绝
+	status(t, request(t, f.router, "PUT", "/api/me/subscription", `{"enabled":true,"channels":[]}`, member), 200)
+	status(t, request(t, f.router, "POST", "/api/me/subscription/test", `{}`, member), 400)
+
+	// 关闭订阅 → 拒绝
+	status(t, request(t, f.router, "PUT", "/api/me/subscription", `{"enabled":false,"channels":["email"]}`, member), 200)
+	status(t, request(t, f.router, "POST", "/api/me/subscription/test", `{}`, member), 400)
+
+	// 开启 + 勾邮件 → 成功，生成 inapp + email 两条测试任务，Test=true
+	status(t, request(t, f.router, "PUT", "/api/me/subscription", `{"enabled":true,"channels":["email"]}`, member), 200)
+	w = request(t, f.router, "POST", "/api/me/subscription/test", `{}`, member)
+	status(t, w, 200)
+	var jobs []model.NotifyJob
+	if e := f.db.Where("dedupe_key LIKE ?", "test:%").Find(&jobs).Error; e != nil {
+		t.Fatal(e)
+	}
+	if len(jobs) != 2 {
+		t.Fatalf("应生成 inapp+email 两条，实际 %d", len(jobs))
+	}
+	for _, j := range jobs {
+		if !j.Delivery.Test {
+			t.Fatalf("测试任务必须带 Test=true（不抄送）：%+v", j)
+		}
+	}
+	if jobs[0].Delivery.Variables["kind_short"] != "测试类型" {
+		t.Fatalf("kind_short=%q", jobs[0].Delivery.Variables["kind_short"])
+	}
+}

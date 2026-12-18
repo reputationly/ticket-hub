@@ -6,7 +6,6 @@ import Checkbox from "antd/es/checkbox";
 import Divider from "antd/es/divider";
 import Form from "antd/es/form";
 import Input from "antd/es/input";
-import Select from "antd/es/select";
 import Switch from "antd/es/switch";
 import Tabs from "antd/es/tabs";
 import Tag from "antd/es/tag";
@@ -16,7 +15,6 @@ import {
   api,
   channelNames,
   errorText,
-  events,
   type Data,
   type User,
 } from "./api";
@@ -24,7 +22,7 @@ import { Blank, Failure, PageHead } from "./common";
 import { useHub } from "./context";
 
 export function Profile() {
-  const { user, setUser, catalog } = useHub();
+  const { user, setUser } = useHub();
   const [form] = Form.useForm();
   const [profile] = Form.useForm();
   const [password] = Form.useForm();
@@ -33,6 +31,8 @@ export function Profile() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [reload, setReload] = useState(0);
+  const enabled = Form.useWatch("enabled", form);
+  const channels = Form.useWatch("channels", form) as string[] | undefined;
   useEffect(() => {
     let active = true;
     api<{ subscription: Data; available_channels: string[] }>(
@@ -42,9 +42,10 @@ export function Profile() {
         if (active) {
           form.setFieldsValue({
             ...v.subscription,
-            kinds: v.subscription.kinds || [],
-            sites: v.subscription.sites || [],
-            event_types: v.subscription.event_types || [],
+            // 现阶段运维人员关注全部告警：类型/机房/事件三个筛选项先隐藏并清空（留空=全部）
+            kinds: [],
+            sites: [],
+            event_types: [],
             channels: (v.subscription.channels || []).filter((c: string) =>
               v.available_channels.includes(c),
             ),
@@ -76,6 +77,20 @@ export function Profile() {
         await api("/me/subscription", "PUT", values);
       }
       message.success("保存成功");
+    } catch (e) {
+      message.error(errorText(e));
+    } finally {
+      setBusy("");
+    }
+  };
+  const testNotify = async () => {
+    const values = await form.validateFields().catch(() => null);
+    if (!values) return;
+    setBusy("test");
+    try {
+      await api("/me/subscription", "PUT", values);
+      await api("/me/subscription/test", "POST", {});
+      message.success("测试通知已发送，请查收站内消息、邮件或短信");
     } catch (e) {
       message.error(errorText(e));
     } finally {
@@ -117,6 +132,12 @@ export function Profile() {
                     layout="vertical"
                     onFinish={(v) => void save("subscription", v)}
                   >
+                    <Alert
+                      type="info"
+                      showIcon
+                      style={{ marginBottom: 16 }}
+                      message="提示：测试通知只发送给你本人，不会抄送 support_e@huawei.com。收到真实工单时，邮件会自动同步抄送到 support_e@huawei.com。"
+                    />
                     <Form.Item
                       name="enabled"
                       label="启用个人订阅"
@@ -129,43 +150,12 @@ export function Profile() {
                     </Form.Item>
                     <div className="form-grid">
                       <Form.Item
-                        name="kinds"
-                        label="关注的工单类型"
-                        extra="留空表示全部类型"
-                      >
-                        <Select
-                          mode="multiple"
-                          options={catalog.kinds}
-                          placeholder="全部工单类型"
-                        />
-                      </Form.Item>
-                      <Form.Item
-                        name="sites"
-                        label="关注的机房"
-                        extra="输入机房名称后按回车，留空表示全部"
-                      >
-                        <Select
-                          mode="tags"
-                          options={catalog.sites.map((v) => ({
-                            label: v,
-                            value: v,
-                          }))}
-                          placeholder="全部机房"
-                        />
-                      </Form.Item>
-                      <Form.Item name="event_types" label="事件类型">
-                        <Select
-                          mode="multiple"
-                          options={events}
-                          placeholder="全部事件"
-                        />
-                      </Form.Item>
-                      <Form.Item
                         name="channels"
                         label="提醒渠道"
                         extra="仅显示管理员已启用的个人渠道；站内消息始终兜底"
                       >
                         <Checkbox.Group
+                          disabled={!enabled}
                           options={available.map((v) => ({
                             label: channelNames[v],
                             value: v,
@@ -185,7 +175,7 @@ export function Profile() {
                           },
                         ]}
                       >
-                        <Input placeholder="例如 22:00" />
+                        <Input placeholder="例如 22:00" disabled={!enabled} />
                       </Form.Item>
                       <Form.Item
                         name="quiet_end"
@@ -197,20 +187,20 @@ export function Profile() {
                           },
                         ]}
                       >
-                        <Input placeholder="例如 08:00" />
+                        <Input placeholder="例如 08:00" disabled={!enabled} />
                       </Form.Item>
                       <Form.Item name="timezone" label="时区">
-                        <Input placeholder="Asia/Shanghai" />
+                        <Input placeholder="Asia/Shanghai" disabled={!enabled} />
                       </Form.Item>
                     </div>
                     <p className="muted small">
                       支持跨午夜；开始和结束需同时填写，相同时间表示全天免打扰。
                     </p>
                     <Form.Item name="urgent_bypass" valuePropName="checked">
-                      <Checkbox>紧急工单突破免打扰</Checkbox>
+                      <Checkbox disabled={!enabled}>紧急工单突破免打扰</Checkbox>
                     </Form.Item>
                     <Form.Item name="mention_in_group" valuePropName="checked">
-                      <Checkbox>关注的消息在群里 @我</Checkbox>
+                      <Checkbox disabled={!enabled}>关注的消息在群里 @我</Checkbox>
                     </Form.Item>
                     <Button
                       type="primary"
@@ -218,6 +208,14 @@ export function Profile() {
                       loading={busy === "subscription"}
                     >
                       保存订阅设置
+                    </Button>
+                    <Button
+                      style={{ marginLeft: 8 }}
+                      loading={busy === "test"}
+                      disabled={!enabled || !(channels || []).length}
+                      onClick={() => void testNotify()}
+                    >
+                      发送测试通知
                     </Button>
                   </Form>
                 )}

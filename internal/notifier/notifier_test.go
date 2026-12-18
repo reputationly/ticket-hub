@@ -383,3 +383,35 @@ func TestTemplateExtraFields(t *testing.T) {
 		}
 	}
 }
+
+// 订阅默认开启、条件留空（全部）时：终态（已完成）工单不应再触发订阅通知。
+func TestSubscriptionSkipsTerminalStatus(t *testing.T) {
+	ctx := context.Background()
+	s, _ := setup(t)
+	s.Now = time.Now
+	s.PublicURL = func(context.Context) (string, error) { return "", nil }
+	u := model.User{Username: "ops", PasswordHash: "x", Enabled: true, Email: "ops@example.com"}
+	create(t, s.DB, &u)
+	email := model.Channel{Type: "email", Name: "邮件", Enabled: true}
+	create(t, s.DB, &email)
+	create(t, s.DB, &model.Subscription{UserID: u.ID, Enabled: true, Channels: []string{"email"}})
+
+	ev := event(t, s, model.Ticket{Kind: "tickethub", UpstreamID: "T1", Title: "已完成单", Status: "已完成"})
+	if e := s.Dispatch(ctx, ev.ID); e != nil {
+		t.Fatal(e)
+	}
+	var n int64
+	s.DB.Model(&model.NotifyJob{}).Count(&n)
+	if n != 0 {
+		t.Fatalf("终态不应通知，jobs=%d", n)
+	}
+
+	ev2 := event(t, s, model.Ticket{Kind: "tickethub", UpstreamID: "T2", Title: "新单", Status: "待处理"})
+	if e := s.Dispatch(ctx, ev2.ID); e != nil {
+		t.Fatal(e)
+	}
+	s.DB.Model(&model.NotifyJob{}).Count(&n)
+	if n == 0 {
+		t.Fatal("活跃状态应产生订阅通知")
+	}
+}
