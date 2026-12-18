@@ -2,12 +2,15 @@ package notifier
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
 
+	"github.com/reputationly/ticket-hub/internal/collector"
 	"github.com/reputationly/ticket-hub/internal/model"
 )
 
@@ -17,6 +20,12 @@ type TemplateData struct {
 	Ticket model.Ticket
 	Event  model.TicketEvent
 	Link   string
+	// KindName / EventName 是中文名；Kind / Event.Type 仍是英文代号。
+	KindName  string
+	EventName string
+	// Fields 是把工单原始数据扁平化后的可读字段（sn/model/idc/rack/fault_* …）加基础字段。
+	// 模板里写 {{.Fields.sn}}、{{.Fields.fault_detail}} 即可；缺的字段是空串（不会 missingkey 报错）。
+	Fields map[string]string
 }
 type limitedBuffer struct{ bytes.Buffer }
 
@@ -37,12 +46,107 @@ func Render(source string, t model.Ticket, e model.TicketEvent, publicURL string
 	if err != nil {
 		return "", errors.New("模板语法错误")
 	}
+	link := strings.TrimRight(publicURL, "/") + fmt.Sprintf("/tickets/%d", t.ID)
+	data := TemplateData{Ticket: t, Event: e, Link: link, KindName: collector.Name(t.Kind), EventName: EventName(e.Type), Fields: templateFields(t, e, link)}
 	var out limitedBuffer
-	err = tpl.Execute(&out, TemplateData{t, e, strings.TrimRight(publicURL, "/") + fmt.Sprintf("/tickets/%d", t.ID)})
+	err = tpl.Execute(&out, data)
 	if err != nil {
 		return "", errors.New("模板字段或输出错误")
 	}
 	return out.String(), nil
+}
+
+var eventNames = map[string]string{
+	"ticket.created":        "新建工单",
+	"ticket.status_changed": "状态变更",
+	"ticket.updated":        "信息更新",
+}
+
+// EventName 返回事件的中文名，未知事件回退原值。
+func EventName(t string) string {
+	if n, ok := eventNames[t]; ok {
+		return n
+	}
+	return t
+}
+
+func timeText(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Format("2006-01-02 15:04:05")
+}
+
+func scalarText(v any) (string, bool) {
+	switch x := v.(type) {
+	case string:
+		return x, true
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64), true
+	case bool:
+		return strconv.FormatBool(x), true
+	}
+	return "", false
+}
+
+// templateFields 把 Ticket.Raw 里的字段摊平成 map，供模板用 {{.Fields.xxx}} 引用。
+// tickethub 的原始结构里有 sn/product/model/idc/rack/u_position/creator/operator、
+// fault_points[]（type/detail/slot/desc/sn/pn/manufacturer）等；这里取第一个故障点
+// 摊平为 fault_type / fault_detail / fault_slot / fault_desc / fault_sn / fault_pn / fault_manufacturer。
+func templateFields(t model.Ticket, e model.TicketEvent, link string) map[string]string {
+	f := map[string]string{
+		"id":          strconv.FormatUint(uint64(t.ID), 10),
+		"upstream_id": t.UpstreamID,
+		"title":       t.Title,
+		"kind":        t.Kind,
+		"kind_name":   collector.Name(t.Kind),
+		"status":      t.Status,
+		"node":        t.Node,
+		"site":        t.Site,
+		"assignee":    t.Assignee,
+		"priority":    t.Priority,
+		"event":       e.Type,
+		"event_name":  EventName(e.Type),
+		"link":        link,
+		"created_at":  timeText(t.CreatedAtUpstream),
+		"updated_at":  timeText(t.UpdatedAtUpstream),
+	}
+	if len(t.Raw) > 0 {
+		var m map[string]any
+		if json.Unmarshal(t.Raw, &m) == nil {
+			for k, v := range m {
+				if s, ok := scalarText(v); ok {
+					f[k] = s
+				}
+			}
+			if fps, ok := m["fault_points"].([]any); ok && len(fps) > 0 {
+				if fp, ok := fps[0].(map[string]any); ok {
+					for k, v := range fp {
+						if s, ok := scalarText(v); ok {
+							f["fault_"+k] = s
+						}
+					}
+				}
+			}
+			// Unix 秒转可读时间（同时也留一份原值）
+			for _, k := range []string{"create_time", "update_time"} {
+				if v, ok := m[k].(float64); ok && v > 0 {
+					ts := int64(v)
+					f[k] = time.Unix(ts, 0).Format("2006-01-02 15:04:05")
+					f[k+"_ts"] = strconv.FormatInt(ts, 10)
+				}
+			}
+		}
+	}
+	// 固定把常用字段名补齐，模板 missingkey=error 时不会因为缺字段而失败
+	for _, k := range []string{"sn", "product", "model", "idc", "rack", "u_position", "source", "creator", "operator",
+		"ipv4", "ipv6", "fault_type", "fault_detail", "fault_slot", "fault_desc", "fault_sn", "fault_pn", "fault_manufacturer",
+		"create_time", "update_time"} {
+		if _, ok := f[k]; !ok {
+			f[k] = ""
+		}
+	}
+	return f
 }
 func includes(list []string, value string) bool {
 	if len(list) == 0 {
