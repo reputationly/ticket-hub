@@ -136,6 +136,10 @@ jobs:
           platforms: linux/amd64,linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # 阿里云 ACR 个人版不接受 buildx 默认附加的 provenance/SBOM 证明清单
+          # （denied: unknown manifest class for application/vnd.oci.empty.v1+json）
+          provenance: false
+          sbom: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: 输出镜像摘要
