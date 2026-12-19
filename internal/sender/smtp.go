@@ -99,7 +99,7 @@ func authenticate(client *smtp.Client, host, user, pass, mode string) error {
 
 // parseCC 解析抄送地址：支持英文/中文逗号或分号分隔，留空时用 DefaultCC；
 // 与收件人相同的地址自动跳过，避免重复投递。
-func parseCC(raw, to string) ([]*mail.Address, error) {
+func parseCC(raw string, tos []*mail.Address) ([]*mail.Address, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		raw = DefaultCC
@@ -110,7 +110,10 @@ func parseCC(raw, to string) ([]*mail.Address, error) {
 		return nil, errors.New("抄送地址格式错误")
 	}
 	out := make([]*mail.Address, 0, len(list))
-	seen := map[string]bool{strings.ToLower(strings.TrimSpace(to)): true}
+	seen := map[string]bool{}
+	for _, t := range tos {
+		seen[strings.ToLower(t.Address)] = true
+	}
 	for _, a := range list {
 		key := strings.ToLower(a.Address)
 		if seen[key] {
@@ -139,11 +142,12 @@ func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ u
 	if e != nil {
 		return errors.New("发件人格式错误")
 	}
-	to, e := mail.ParseAddress(d.Email)
-	if e != nil {
+	// 聚合邮件有多个主送（To）地址，用逗号分隔的地址列表。
+	tos, e := mail.ParseAddressList(d.Email)
+	if e != nil || len(tos) == 0 {
 		return errors.New("收件人格式错误")
 	}
-	cc, e := parseCC(Text(ch.Config, "cc"), to.Address)
+	cc, e := parseCC(Text(ch.Config, "cc"), tos)
 	if e != nil {
 		return e
 	}
@@ -210,8 +214,10 @@ func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ u
 	if e = client.Mail(from.Address); e != nil {
 		return errors.New("SMTP 发件人被拒绝")
 	}
-	if e = client.Rcpt(to.Address); e != nil {
-		return errors.New("SMTP 收件人被拒绝")
+	for _, t := range tos {
+		if e = client.Rcpt(t.Address); e != nil {
+			return errors.New("SMTP 收件人被拒绝")
+		}
 	}
 	for _, c := range cc {
 		if e = client.Rcpt(c.Address); e != nil {
@@ -230,7 +236,11 @@ func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ u
 		}
 		ccHeader = "Cc: " + strings.Join(parts, ", ") + "\r\n"
 	}
-	message := "From: " + from.String() + "\r\nTo: " + to.String() + "\r\n" + ccHeader + "Subject: " + mime.QEncoding.Encode("UTF-8", strings.ReplaceAll(strings.ReplaceAll(d.Title, "\r", ""), "\n", "")) + "\r\nDate: " + time.Now().Format(time.RFC1123Z) + "\r\nMessage-ID: " + messageID(addressDomain(from.Address)) + "\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+	toHeader := make([]string, 0, len(tos))
+	for _, t := range tos {
+		toHeader = append(toHeader, t.String())
+	}
+	message := "From: " + from.String() + "\r\nTo: " + strings.Join(toHeader, ", ") + "\r\n" + ccHeader + "Subject: " + mime.QEncoding.Encode("UTF-8", strings.ReplaceAll(strings.ReplaceAll(d.Title, "\r", ""), "\n", "")) + "\r\nDate: " + time.Now().Format(time.RFC1123Z) + "\r\nMessage-ID: " + messageID(addressDomain(from.Address)) + "\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
 	encoded := base64.StdEncoding.EncodeToString(body.Bytes())
 	for len(encoded) > 76 {
 		message += encoded[:76] + "\r\n"

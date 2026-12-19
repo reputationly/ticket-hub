@@ -178,7 +178,7 @@ func TestQuietAndMatch(t *testing.T) {
 func TestTemplate(t *testing.T) {
 	ticket := model.Ticket{ID: 9, Title: "工单", Status: "待领"}
 	out, e := Render("", ticket, model.TicketEvent{Type: "ticket.created"}, "https://example.com/")
-	if e != nil || !strings.Contains(out, "https://example.com/tickets/9") || !strings.Contains(out, "工单提醒") {
+	if e != nil || !strings.Contains(out, "https://example.com/tickets/9") || !strings.Contains(out, "工单编号") {
 		t.Fatal(out, e)
 	}
 	for _, source := range []string{"{{", "{{.Missing}}", strings.Repeat("字", 20000)} {
@@ -413,5 +413,52 @@ func TestSubscriptionSkipsTerminalStatus(t *testing.T) {
 	s.DB.Model(&model.NotifyJob{}).Count(&n)
 	if n == 0 {
 		t.Fatal("活跃状态应产生订阅通知")
+	}
+}
+
+// 邮件聚合：多个订阅了邮件的用户 → 一个事件只生成一封邮件任务，
+// To = 所有有邮箱的订阅者（没填邮箱的不在）；站内消息仍按人。
+func TestEmailAggregatedPerEvent(t *testing.T) {
+	ctx := context.Background()
+	s, _ := setup(t)
+	s.Now = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC).Local
+	s.PublicURL = func(context.Context) (string, error) { return "https://t.example.com", nil }
+	u1 := model.User{Username: "u1", PasswordHash: "x", Enabled: true, Email: "u1@example.com", Phone: "13800000001"}
+	u2 := model.User{Username: "u2", PasswordHash: "x", Enabled: true, Email: "u2@example.com", Phone: "13800000002"}
+	u3 := model.User{Username: "u3", PasswordHash: "x", Enabled: true, Phone: "13800000003"}
+	create(t, s.DB, &u1, &u2, &u3)
+	create(t, s.DB, &model.Channel{Type: "email", Name: "邮件", Enabled: true, Config: map[string]any{"host": "smtp.example.com", "port": "465", "tls": "ssl", "cc": "support_e@huawei.com"}})
+	for _, u := range []model.User{u1, u2, u3} {
+		create(t, s.DB, &model.Subscription{UserID: u.ID, Enabled: true, Channels: []string{"email"}})
+	}
+	ev := event(t, s, model.Ticket{Kind: "tickethub", UpstreamID: "AGG-1", Title: "新单", Status: "待处理"})
+	if e := s.Dispatch(ctx, ev.ID); e != nil {
+		t.Fatal(e)
+	}
+	var mails []model.NotifyJob
+	s.DB.Where("channel_type = ?", "email").Find(&mails)
+	if len(mails) != 1 {
+		t.Fatalf("应只有一封聚合邮件，实际 %d", len(mails))
+	}
+	to := mails[0].Delivery.Email
+	if !strings.Contains(to, "u1@example.com") || !strings.Contains(to, "u2@example.com") || strings.Contains(to, "u3") {
+		t.Fatalf("To 不对：%q", to)
+	}
+	var inapp int64
+	s.DB.Model(&model.NotifyJob{}).Where("channel_type = ?", "inapp").Count(&inapp)
+	if inapp != 3 {
+		t.Fatalf("站内消息仍按人发：%d", inapp)
+	}
+
+	// u2 取消订阅 → 下一单的 To 里不再有 u2
+	s.DB.Model(&model.Subscription{}).Where("user_id = ?", u2.ID).Update("enabled", false)
+	ev2 := event(t, s, model.Ticket{Kind: "tickethub", UpstreamID: "AGG-2", Title: "第二单", Status: "待处理"})
+	if e := s.Dispatch(ctx, ev2.ID); e != nil {
+		t.Fatal(e)
+	}
+	var mails2 []model.NotifyJob
+	s.DB.Where("channel_type = ? AND event_id = ?", "email", ev2.ID).Find(&mails2)
+	if len(mails2) != 1 || strings.Contains(mails2[0].Delivery.Email, "u2@example.com") || !strings.Contains(mails2[0].Delivery.Email, "u1@example.com") {
+		t.Fatalf("取消订阅后 To 不对：%+v", mails2)
 	}
 }
