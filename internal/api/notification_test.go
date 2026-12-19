@@ -191,22 +191,19 @@ func TestSubscriptionTestNotification(t *testing.T) {
 		t.Fatal(e)
 	}
 
-	// 新用户没有订阅记录时默认开启（默认 enabled=true）
+	// 保存联系方式后自动开启订阅：渠道按已填联系方式补齐（有邮箱→email，有手机→sms_aliyun）
 	w := request(t, f.router, "GET", "/api/me/subscription", "", member)
 	status(t, w, 200)
-	if !strings.Contains(w.Body.String(), `"enabled":true`) {
-		t.Fatalf("默认应开启个人订阅：%s", w.Body.String())
+	if !strings.Contains(w.Body.String(), `"enabled":true`) || !strings.Contains(w.Body.String(), `"email"`) || !strings.Contains(w.Body.String(), `"sms_aliyun"`) {
+		t.Fatalf("保存联系方式后应自动开启订阅并带渠道：%s", w.Body.String())
 	}
-
-	// 未保存订阅 → 拒绝
-	status(t, request(t, f.router, "POST", "/api/me/subscription/test", `{}`, member), 400)
-
-	// 保存了但没有勾渠道 → 拒绝
-	status(t, request(t, f.router, "PUT", "/api/me/subscription", `{"enabled":true,"channels":[]}`, member), 200)
-	status(t, request(t, f.router, "POST", "/api/me/subscription/test", `{}`, member), 400)
 
 	// 关闭订阅 → 拒绝
 	status(t, request(t, f.router, "PUT", "/api/me/subscription", `{"enabled":false,"channels":["email"]}`, member), 200)
+	status(t, request(t, f.router, "POST", "/api/me/subscription/test", `{}`, member), 400)
+
+	// 开启但没有勾渠道 → 拒绝
+	status(t, request(t, f.router, "PUT", "/api/me/subscription", `{"enabled":true,"channels":[]}`, member), 200)
 	status(t, request(t, f.router, "POST", "/api/me/subscription/test", `{}`, member), 400)
 
 	// 开启 + 勾邮件 → 成功，生成 inapp + email 两条测试任务，Test=true

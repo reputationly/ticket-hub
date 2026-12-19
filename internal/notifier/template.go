@@ -14,7 +14,41 @@ import (
 	"github.com/reputationly/ticket-hub/internal/model"
 )
 
-const DefaultTemplate = "【工单提醒】{{.Ticket.Title}}\n类型：{{.Ticket.Kind}}\n状态：{{.Ticket.Status}}\n机房：{{.Ticket.Site}}\n事件：{{.Event.Type}}\n{{.Link}}"
+const DefaultTemplate = `您好：
+
+贵司一台设备发生故障，请协助分析原因。相关信息如下：
+
+工单编号：{{.Fields.upstream_id}}
+工单链接：{{.Link}}
+当前状态：{{.Fields.status}}
+工单来源：{{.Fields.source}}
+报障责任人：{{.Fields.creator}}
+当前操作人：{{.Fields.operator}}
+报障时间：{{.Fields.create_time}}
+更新时间：{{.Fields.update_time}}
+故障设备：{{.Fields.sn}}
+设备型号：{{.Fields.model}}
+设备序列号：{{.Fields.sn}}
+产品：{{.Fields.product}}
+机房：{{.Fields.idc}}
+机柜：{{.Fields.rack}}
+U位：{{.Fields.u_position}}
+{{if .Fields.ipv4}}IPv4：{{.Fields.ipv4}}
+{{end}}IPv6：{{.Fields.ipv6}}
+故障现象：{{.Fields.fault_type}} - {{.Fields.fault_detail}}
+故障槽位：{{.Fields.fault_slot}}
+故障现象描述：{{.Fields.fault_desc}}
+{{if .Fields.fault_sn}}部件序列号：{{.Fields.fault_sn}}
+{{end}}{{if .Fields.fault_pn}}部件PN：{{.Fields.fault_pn}}
+{{end}}{{if .Fields.fault_manufacturer}}部件厂商：{{.Fields.fault_manufacturer}}
+{{end}}故障点明细（共 {{.Fields.fault_count}} 个）：
+{{.Fields.faults}}
+维修记录：
+{{.Fields.repair_records}}
+操作日志：
+{{.Fields.ticket_logs}}
+
+`
 
 type TemplateData struct {
 	Ticket model.Ticket

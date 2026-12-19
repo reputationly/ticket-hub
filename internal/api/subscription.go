@@ -97,7 +97,44 @@ func (s *Server) putProfile(c *gin.Context) {
 		return
 	}
 	u.Phone, u.Email, u.FeishuOpenID = req.Phone, req.Email, req.FeishuOpenID
+	if e := s.autoEnableSubscription(c, u); e != nil {
+		internal(c)
+		return
+	}
 	ok(c, u)
+}
+
+// autoEnableSubscription 用户保存联系方式之后自动打开个人订阅：
+//   - 没有订阅记录 → 新建 enabled=true，渠道按已填的联系方式（有邮箱→email，有手机→sms_aliyun）
+//   - 已有订阅但关闭 → 打开，并补齐和联系方式对应的渠道
+func (s *Server) autoEnableSubscription(c *gin.Context, u model.User) error {
+	if strings.TrimSpace(u.Email) == "" && strings.TrimSpace(u.Phone) == "" {
+		return nil
+	}
+	var sub model.Subscription
+	e := s.db.WithContext(c.Request.Context()).First(&sub, "user_id = ?", u.ID).Error
+	if errors.Is(e, gorm.ErrRecordNotFound) {
+		sub = model.Subscription{UserID: u.ID, Enabled: true, Timezone: "Asia/Shanghai"}
+	} else if e != nil {
+		return e
+	}
+	sub.Enabled = true
+	add := func(t string) {
+		for _, x := range sub.Channels {
+			if x == t {
+				return
+			}
+		}
+		sub.Channels = append(sub.Channels, t)
+	}
+	if strings.TrimSpace(u.Email) != "" {
+		add("email")
+	}
+	if strings.TrimSpace(u.Phone) != "" {
+		add("sms_aliyun")
+	}
+	sub.UpdatedAt = timeZero()
+	return s.db.WithContext(c.Request.Context()).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "user_id"}}, UpdateAll: true}).Create(&sub).Error
 }
 
 // testSubscription 让用户按自己订阅里勾选的提醒渠道发一条测试通知。

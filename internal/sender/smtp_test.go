@@ -359,3 +359,21 @@ func TestSMTPTestDeliverySkipsCC(t *testing.T) {
 		t.Fatalf("测试通知不应抄送：rcpts=%v\n%s", rcpts, msg)
 	}
 }
+
+// 聚合邮件：多个 To 地址（逗号分隔）→ 每个都 RCPT，To 头合并；CC 按渠道配置（去重已覆盖）。
+func TestSMTPMultiTo(t *testing.T) {
+	f := startFakeSMTP(t, fakeOpts{mode: "none", mechs: "PLAIN LOGIN"})
+	host, port, _ := net.SplitHostPort(f.addr)
+	cfg := map[string]any{"host": host, "port": port, "from": "from@example.com", "tls": "none", "cc": "ops@example.com"}
+	if e := (&SMTP{f.tls}).Send(context.Background(), model.Channel{Config: cfg}, model.Delivery{Email: "a@example.com, b@example.com", Title: "T", Content: "c"}, 0); e != nil {
+		t.Fatal(e)
+	}
+	msg := <-f.messages
+	rcpts := <-f.rcpts
+	if len(rcpts) != 3 {
+		t.Fatalf("应发给 a、b、support_e 三人：%v", rcpts)
+	}
+	if !strings.Contains(msg, "To: <a@example.com>, <b@example.com>") || !strings.Contains(msg, "Cc: <ops@example.com>") {
+		t.Fatalf("To/Cc 头不对：%s", msg)
+	}
+}

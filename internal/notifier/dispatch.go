@@ -176,8 +176,15 @@ func (s *Service) Dispatch(ctx context.Context, eventID uint) error {
 			mentionIDs = append(mentionIDs, int(id))
 		}
 		sort.Ints(mentionIDs)
+		// 邮件按事件聚合成一封：To = 所有订阅了邮件且填了邮箱的人，Cc = 该邮件渠道的 cc（ops@example.com）。
+		// 其它渠道（站内、短信、机器人）仍然按用户×渠道各一条任务。
+		emailGroups := map[uint][]target{}
 		for _, key := range keys {
 			dest := targets[key]
+			if dest.channel.Type == "email" {
+				emailGroups[dest.channel.ID] = append(emailGroups[dest.channel.ID], dest)
+				continue
+			}
 			content, e := Render(dest.source, ticket, event, publicURL)
 			if e != nil {
 				return e
@@ -201,6 +208,44 @@ func (s *Service) Dispatch(ctx context.Context, eventID uint) error {
 				}
 			}
 			job := model.NotifyJob{DedupeKey: fmt.Sprintf("e:%d:%s", event.ID, key), EventID: event.ID, UserID: dest.user.ID, ChannelID: dest.channel.ID, ChannelType: dest.channel.Type, Delivery: delivery, Status: "pending", NextAttemptAt: now}
+			result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&job)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected > 0 {
+				jobs = append(jobs, job)
+			}
+		}
+		mailChannelIDs := make([]uint, 0, len(emailGroups))
+		for id := range emailGroups {
+			mailChannelIDs = append(mailChannelIDs, id)
+		}
+		sort.Slice(mailChannelIDs, func(i, j int) bool { return mailChannelIDs[i] < mailChannelIDs[j] })
+		for _, channelID := range mailChannelIDs {
+			dests := emailGroups[channelID]
+			seen := map[string]bool{}
+			var tos []string
+			for _, d := range dests {
+				addr := strings.TrimSpace(d.user.Email)
+				if addr == "" {
+					continue // 没填邮箱的用户不发邮件
+				}
+				key := strings.ToLower(addr)
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				tos = append(tos, addr)
+			}
+			if len(tos) == 0 {
+				continue
+			}
+			content, e := Render(dests[0].source, ticket, event, publicURL)
+			if e != nil {
+				return e
+			}
+			delivery := model.Delivery{TicketID: ticket.ID, Title: ticket.Title, Content: content, Email: strings.Join(tos, ", "), Variables: TemplateVariables(ticket, event.Type, publicURL)}
+			job := model.NotifyJob{DedupeKey: fmt.Sprintf("e:%d:mail:%d", event.ID, channelID), EventID: event.ID, ChannelID: channelID, ChannelType: "email", Delivery: delivery, Status: "pending", NextAttemptAt: now}
 			result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&job)
 			if result.Error != nil {
 				return result.Error
