@@ -35,7 +35,8 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: go vet ./...
-      - run: go test -count=1 -v ./...
+      # 多个测试包共享同一个 Postgres：并行跑时 AutoMigrate 会互相打架（type/duplicate key already exists），按包串行
+      - run: go test -p 1 -count=1 -v ./...
   frontend:
     name: 前端检查与构建
     runs-on: ubuntu-latest
