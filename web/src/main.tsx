@@ -13,6 +13,7 @@ import Tooltip from "antd/es/tooltip";
 import message from "antd/es/message";
 import zhCN from "antd/locale/zh_CN";
 import {
+  AimOutlined,
   BellOutlined,
   CheckSquareOutlined,
   ControlOutlined,
@@ -59,6 +60,9 @@ const Messages = lazy(() =>
 );
 const Profile = lazy(() =>
   import("./Profile").then((m) => ({ default: m.Profile })),
+);
+const Devices = lazy(() =>
+  import("./Devices").then((m) => ({ default: m.Devices })),
 );
 const AdminMenu = lazy(() =>
   import("./management").then((m) => ({ default: m.AdminMenu })),
@@ -211,6 +215,7 @@ function Application() {
           <Route path="tickets" element={<Tickets />} />
           <Route path="tickets/:id" element={<TicketDetail />} />
           <Route path="messages" element={<Messages />} />
+          <Route path="devices" element={<Devices />} />
           <Route path="me" element={<Profile />} />
           <Route
             element={
@@ -287,6 +292,7 @@ function Shell() {
       ),
       label: "消息",
     },
+    { key: "/devices", icon: <AimOutlined />, label: "设备定位" },
     { key: "/me", icon: <UserOutlined />, label: "我的" },
     ...(user.role === "admin"
       ? [{ key: "/admin", icon: <ControlOutlined />, label: "管理" }]

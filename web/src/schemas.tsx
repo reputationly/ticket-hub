@@ -731,6 +731,7 @@ export const resources: Resource[] = [
       { key: "username", label: "账号" },
       { key: "action", label: "操作" },
       { key: "target", label: "对象/原因" },
+      { key: "device_change", label: "设备修改详情（修改前 → 修改后）" },
       { key: "ip", label: "来源 IP" },
       { key: "user_agent", label: "客户端" },
       { key: "created_at", label: "时间", format: "time" },

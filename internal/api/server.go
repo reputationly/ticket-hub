@@ -156,6 +156,7 @@ func NewWithUpstream(d *gorm.DB, store cache.Cache, cfg config.Config, notify *n
 	admin.GET("/system", s.systemInfo)
 	admin.POST("/system/update", s.systemUpdate)
 	s.notificationRoutes(secured, admin)
+	s.deviceRoutes(secured)
 	s.upstreamRoutes(admin)
 	r.NoRoute(func(c *gin.Context) {
 		if c.Request.URL.Path == "/api" || strings.HasPrefix(c.Request.URL.Path, "/api/") {

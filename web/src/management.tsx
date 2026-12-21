@@ -182,6 +182,21 @@ function FieldItem({
 function Cell({ column, row }: { column: Column; row: Data }) {
   const { catalog } = useHub();
   const v = get(row, column.key);
+  if (column.key === "device_change") {
+    if (row.action !== "设备修改")
+      return <span className="muted">—</span>;
+    return (
+      <span className="audit-change">
+        <b>{String(row.field || "")}</b>
+        <span className="audit-old">{String(row.before || "（空）")}</span>
+        <span className="muted"> → </span>
+        <span className="audit-new">{String(row.after || "（清除）")}</span>
+        {row.reason ? (
+          <span className="muted small">（{String(row.reason)}）</span>
+        ) : null}
+      </span>
+    );
+  }
   if (column.format === "time")
     return <span className="small">{dateText(v)}</span>;
   if (column.format === "status") return <Status value={v} />;
