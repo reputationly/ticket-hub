@@ -28,7 +28,7 @@ type Collector interface {
 	Normalize(RawTicket) (model.Ticket, error)
 }
 
-var Kinds = []struct{ Kind, Name string }{{"fault_repair", "故障维修"}, {"server_offline", "服务器下架"}, {"server_reconfig", "服务器改配"}, {"logistics", "物流"}, {"inspection", "机房/服务器巡检"}, {"rack_operation", "机柜操作"}, {"assist", "协查"}, {"room_access", "入室"}, {"incident_review", "事故复盘"}, {"rack_power", "机柜上下电"}, {"security", "安全工单"}, {"event", "事件"}, {"maintenance", "维护"}, {"change", "变更"}, {"link_recovery", "链路恢复"}, {"tickethub", "代维工单"}}
+var Kinds = []struct{ Kind, Name string }{{"tickethub", "代维工单"}, {"link_recovery", "链路恢复"}}
 
 // Name 返回工单类型的中文名（如 link_recovery → 链路恢复），未知类型回退原值。
 // 短信/邮件模板里需要中文类型名，但又不能把英文代号直接发给用户。

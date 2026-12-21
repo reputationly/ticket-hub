@@ -38,7 +38,7 @@ IMAP 与 SMTP 共用用户名和授权码；`tls/smtp_tls` 为 `ssl/starttls/non
 规则示例：
 
 ```json
-{"name":"维修新单","mail_account_id":1,"from":"notifications@example\\.com","subject":"维修|待认领","kind":"fault_repair","enabled":true}
+{"name":"维修新单","mail_account_id":1,"from":"notifications@example\\.com","subject":"维修|待认领","kind":"tickethub","enabled":true}
 ```
 
 正则使用 Go RE2；from/subject 为空表示任意，code 默认为 `\b\d{6}\b`，可使用第一个捕获组。等待器按邮箱账号和 since 区分验证码，since 使用 IMAP 秒级时间精度。
@@ -139,7 +139,7 @@ IMAP 与 SMTP 共用用户名和授权码；`tls/smtp_tls` 为 `ssl/starttls/non
 
 ## 采集器与调度
 
-预注册：fault_repair 故障维修、server_offline 服务器下架、server_reconfig 服务器改配、logistics 物流、inspection 机房/服务器巡检、rack_operation 机柜操作、assist 协查、room_access 入室、incident_review 事故复盘、rack_power 机柜上下电、security 安全工单、event 事件、maintenance 维护、change 变更、link_recovery 链路恢复。
+预注册：tickethub 代维工单、link_recovery 链路恢复（其余 14 个早期占位 kind 已清理，不再预注册）。
 
 Collector 提供 Kind/List/Detail/Normalize，注册表可替换真实实现；List 使用最近成功时间作为 since，Filters 通过 Session 传递。`link_recovery` 已实现真实 List、Detail 与字段映射，其余 kind 仍是 `Stub`。
 
@@ -153,7 +153,7 @@ Collector 提供 Kind/List/Detail/Normalize，注册表可替换真实实现；L
 {"enabled":true,"mock":true,"interval_seconds":10,"work_interval_seconds":10,"off_interval_seconds":10,"work_start":"09:00","work_end":"18:00","timezone":"Asia/Shanghai","filters":{"site":"模拟机房"}}
 ```
 
-仅 `DEV_MODE=true` 可启用 mock Collector 或 mock Authenticator。任意预注册 kind 可使用 mock，随机新建工单或推进“待认领→处理中→已完成”；mock 过滤配置支持 site。非开发模式即使数据库残留 mock 配置也拒绝执行。mock 登录账号 `type:"mock"`、任意合法测试邮箱、enabled:true，`POST /login` 自动使用固定 `123456`，无需真实 IMAP，成功状态在线。创建站内通知渠道和规则后启用 fault_repair，等至少一个周期，即可在 `/api/tickets` 与 `/api/notifications` 查看链路结果。
+仅 `DEV_MODE=true` 可启用 mock Collector 或 mock Authenticator。任意预注册 kind 可使用 mock，随机新建工单或推进“待认领→处理中→已完成”；mock 过滤配置支持 site。非开发模式即使数据库残留 mock 配置也拒绝执行。mock 登录账号 `type:"mock"`、任意合法测试邮箱、enabled:true，`POST /login` 自动使用固定 `123456`，无需真实 IMAP，成功状态在线。创建站内通知渠道和规则后启用 tickethub，等至少一个周期，即可在 `/api/tickets` 与 `/api/notifications` 查看链路结果。
 
 ## 本地测试
 

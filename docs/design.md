@@ -74,7 +74,7 @@
 
 ```go
 type Collector interface {
-    Kind() string                                  // 如 "fault_repair"
+    Kind() string                                  // 如 "tickethub"
     List(ctx, sess, since time.Time) ([]RawTicket, error) // 列表增量（含待认领 + 待我处理）
     Detail(ctx, sess, id string) (RawTicket, error)
     Normalize(RawTicket) Ticket                    // 映射到统一模型

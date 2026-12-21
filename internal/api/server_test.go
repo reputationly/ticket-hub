@@ -275,7 +275,7 @@ func TestPostgresHandlers(t *testing.T) {
 	status(t, request(t, f.router, "PUT", "/api/admin/settings", `{"site_name":"PG测试","session_hours":12}`, cookie), 200)
 	status(t, request(t, f.router, "GET", "/api/admin/settings", "", cookie), 200)
 	status(t, request(t, f.router, "GET", "/api/admin/audit-logs", "", cookie), 200)
-	if err = tx.Create(&model.Ticket{Kind: "fault_repair", UpstreamID: name, Title: "PG 目录测试", Status: name + "_待检查"}).Error; err != nil {
+	if err = tx.Create(&model.Ticket{Kind: "tickethub", UpstreamID: name, Title: "PG 目录测试", Status: name + "_待检查"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	w := request(t, f.router, "GET", "/api/catalog", "", cookie)

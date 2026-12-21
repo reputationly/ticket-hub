@@ -62,7 +62,7 @@ func TestUpstreamManagement(t *testing.T) {
 	}
 	body = fmt.Sprintf(`{"name":"更新","host":%q,"port":%d,"tls":"none","username":"username","password":"********","enabled":true}`, host, p)
 	status(t, request(t, f.router, "PUT", path, body, admin), 200)
-	w = request(t, f.router, "POST", "/api/admin/mail-rules", fmt.Sprintf(`{"name":"触发维修","mail_account_id":%d,"from":"sender@","subject":"工单","kind":"fault_repair","enabled":true}`, id), admin)
+	w = request(t, f.router, "POST", "/api/admin/mail-rules", fmt.Sprintf(`{"name":"触发维修","mail_account_id":%d,"from":"sender@","subject":"工单","kind":"tickethub","enabled":true}`, id), admin)
 	status(t, w, 200)
 	rid := responseID(t, w)
 	status(t, request(t, f.router, "DELETE", path, "", admin), 409)
@@ -77,19 +77,19 @@ func TestUpstreamManagement(t *testing.T) {
 	}
 	status(t, request(t, f.router, "GET", up+"/status", "", admin), 200)
 	status(t, request(t, f.router, "POST", up+"/manual-code", `{"code":"123456"}`, admin), 400)
-	status(t, request(t, f.router, "PUT", "/api/admin/collectors/fault_repair", `{"enabled":true,"mock":true,"interval_seconds":10,"work_interval_seconds":10,"off_interval_seconds":10,"filters":{"site":"联调机房"}}`, admin), 200)
-	status(t, request(t, f.router, "POST", "/api/admin/collectors/fault_repair/sync", `{}`, admin), 200)
-	if _, e = scheduler.Sync(context.Background(), "fault_repair", "test"); e != nil {
+	status(t, request(t, f.router, "PUT", "/api/admin/collectors/tickethub", `{"enabled":true,"mock":true,"interval_seconds":10,"work_interval_seconds":10,"off_interval_seconds":10,"filters":{"site":"联调机房"}}`, admin), 200)
+	status(t, request(t, f.router, "POST", "/api/admin/collectors/tickethub/sync", `{}`, admin), 200)
+	if _, e = scheduler.Sync(context.Background(), "tickethub", "test"); e != nil {
 		t.Fatal(e)
 	}
-	w = request(t, f.router, "GET", "/api/tickets?kind=fault_repair", "", member)
+	w = request(t, f.router, "GET", "/api/tickets?kind=tickethub", "", member)
 	status(t, w, 200)
 	if !strings.Contains(w.Body.String(), "联调机房") {
 		t.Fatal(w.Body.String())
 	}
-	status(t, request(t, f.router, "GET", "/api/admin/sync-logs?kind=fault_repair&status=success", "", admin), 200)
-	status(t, request(t, f.router, "PUT", "/api/admin/collectors/fault_repair", `{"enabled":true,"mock":true,"interval_seconds":1}`, admin), 400)
-	status(t, request(t, f.router, "POST", "/api/admin/mail-rules", fmt.Sprintf(`{"name":"坏规则","mail_account_id":%d,"from":"[","kind":"fault_repair"}`, id), admin), 400)
+	status(t, request(t, f.router, "GET", "/api/admin/sync-logs?kind=tickethub&status=success", "", admin), 200)
+	status(t, request(t, f.router, "PUT", "/api/admin/collectors/tickethub", `{"enabled":true,"mock":true,"interval_seconds":1}`, admin), 400)
+	status(t, request(t, f.router, "POST", "/api/admin/mail-rules", fmt.Sprintf(`{"name":"坏规则","mail_account_id":%d,"from":"[","kind":"tickethub"}`, id), admin), 400)
 	status(t, request(t, f.router, "POST", "/api/admin/upstream", `{"name":"未确认","type":"dora","email":"x@example.com","enabled":true}`, admin), 400)
 	status(t, request(t, f.router, "DELETE", fmt.Sprintf("/api/admin/mail-rules/%d", rid), "", admin), 200)
 	status(t, request(t, f.router, "DELETE", path, "", admin), 200)

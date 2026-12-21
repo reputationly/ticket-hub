@@ -747,7 +747,7 @@ export function ResourcePage({ resource: r }: { resource: Resource }) {
       const sample = tickets.items?.[0] || {
         id: 0,
         title: "模板预览工单",
-        kind: "fault_repair",
+        kind: "tickethub",
         status: "待认领",
         site: "示例机房",
       };

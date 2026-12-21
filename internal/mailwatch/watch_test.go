@@ -77,7 +77,7 @@ func TestIDLECodeAndTrigger(t *testing.T) {
 	h.Poll = time.Hour
 	triggered := make(chan string, 1)
 	h.Trigger = func(ctx context.Context, kind string) error { triggered <- kind; return nil }
-	if e = d.Create(&model.MailRule{Name: "通知", MailAccountID: 1, Enabled: true, From: "sender@example.com", Subject: "验证码", Kind: "fault_repair"}).Error; e != nil {
+	if e = d.Create(&model.MailRule{Name: "通知", MailAccountID: 1, Enabled: true, From: "sender@example.com", Subject: "验证码", Kind: "tickethub"}).Error; e != nil {
 		t.Fatal(e)
 	}
 	done := make(chan struct{})
@@ -123,7 +123,7 @@ func TestIDLECodeAndTrigger(t *testing.T) {
 	}
 	select {
 	case kind := <-triggered:
-		if kind != "fault_repair" {
+		if kind != "tickethub" {
 			t.Fatal(kind)
 		}
 	case <-ctx.Done():

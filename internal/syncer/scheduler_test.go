@@ -48,9 +48,9 @@ func TestMockEndToEndAndDebounce(t *testing.T) {
 	if e := s.DB.Create(&model.NotifyRule{Name: "所有工单", Enabled: true, Actions: model.RuleActions{UserIDs: []uint{1}, PersonalChannels: []string{"inapp"}}}).Error; e != nil {
 		t.Fatal(e)
 	}
-	s.DB.Model(&model.Collector{}).Where("kind = ?", "fault_repair").Updates(map[string]any{"enabled": true, "mock": true})
+	s.DB.Model(&model.Collector{}).Where("kind = ?", "tickethub").Updates(map[string]any{"enabled": true, "mock": true})
 	for i := 0; i < 4; i++ {
-		if e := s.Trigger(ctx, "fault_repair", "mail"); e != nil {
+		if e := s.Trigger(ctx, "tickethub", "mail"); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -72,22 +72,22 @@ func TestMockEndToEndAndDebounce(t *testing.T) {
 	}
 	var notes []model.Notification
 	s.DB.Find(&notes)
-	if len(notes) != 1 || !strings.Contains(notes[0].Title, "故障维修") {
+	if len(notes) != 1 || !strings.Contains(notes[0].Title, "代维工单") {
 		t.Fatal(notes)
 	}
 	var tickets []model.Ticket
 	s.DB.Find(&tickets)
-	if len(tickets) != 1 || tickets[0].Kind != "fault_repair" {
+	if len(tickets) != 1 || tickets[0].Kind != "tickethub" {
 		t.Fatal(tickets)
 	}
-	token, e := s.Cache.Lock(ctx, "sync:fault_repair", time.Minute)
+	token, e := s.Cache.Lock(ctx, "sync:tickethub", time.Minute)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.Sync(ctx, "fault_repair", "manual"); !errors.Is(e, cache.ErrLock) {
+	if _, e = s.Sync(ctx, "tickethub", "manual"); !errors.Is(e, cache.ErrLock) {
 		t.Fatal("执行锁失效", e)
 	}
-	s.Cache.Unlock(ctx, "sync:fault_repair", token)
+	s.Cache.Unlock(ctx, "sync:tickethub", token)
 	if e = s.Trigger(ctx, "missing", "manual"); e == nil {
 		t.Fatal("未知采集器未拒绝")
 	}
@@ -122,26 +122,26 @@ func TestBackoffAndRelogin(t *testing.T) {
 	s.Now = func() time.Time { return now }
 	accounts := &fakeAccounts{}
 	s.Upstream = accounts
-	impl := &fakeCollector{Stub: collector.Stub{Type: "fault_repair"}, expired: true}
+	impl := &fakeCollector{Stub: collector.Stub{Type: "tickethub"}, expired: true}
 	s.Registry.Register(impl)
-	s.DB.Model(&model.Collector{}).Where("kind = ?", "fault_repair").Updates(map[string]any{"enabled": true, "upstream_account_id": 1})
-	log, e := s.Sync(ctx, "fault_repair", "manual")
+	s.DB.Model(&model.Collector{}).Where("kind = ?", "tickethub").Updates(map[string]any{"enabled": true, "upstream_account_id": 1})
+	log, e := s.Sync(ctx, "tickethub", "manual")
 	if e != nil || accounts.logins != 1 || impl.calls != 2 || log.Count != 0 {
 		t.Fatal(log, e, accounts, impl.calls)
 	}
 	impl.err = errors.New("upstream unavailable")
 	for i := 1; i <= 3; i++ {
-		_, e = s.Sync(ctx, "fault_repair", "manual")
+		_, e = s.Sync(ctx, "tickethub", "manual")
 		if e == nil {
 			t.Fatal("错误未传播")
 		}
 		var cfg model.Collector
-		s.DB.First(&cfg, "kind = ?", "fault_repair")
+		s.DB.First(&cfg, "kind = ?", "tickethub")
 		if cfg.Failures != i || cfg.LastError == "" || cfg.NextRunAt == nil {
 			t.Fatal(cfg)
 		}
 		before := impl.calls
-		if _, e = s.Sync(ctx, "fault_repair", "mail"); e == nil || impl.calls != before {
+		if _, e = s.Sync(ctx, "tickethub", "mail"); e == nil || impl.calls != before {
 			t.Fatal("退避期间仍请求", e)
 		}
 		now = *cfg.NextRunAt
@@ -149,14 +149,18 @@ func TestBackoffAndRelogin(t *testing.T) {
 	if Backoff(1) != 10*time.Second || Backoff(3) != 40*time.Second || Backoff(20) != 10*time.Minute {
 		t.Fatal("退避间隔错误")
 	}
-	s.DB.Model(&model.Collector{}).Where("kind = ?", "security").Update("enabled", true)
-	log, e = s.Sync(ctx, "security", "manual")
+	// 未实现的采集器（Stub）：临时注册一个测试 kind，不依赖预注册的占位 kind。
+	s.Registry.Register(collector.Stub{Type: "test_stub"})
+	if e = s.DB.Create(&model.Collector{Kind: "test_stub", Name: "测试占位", IntervalSeconds: 30, WorkIntervalSeconds: 30, OffIntervalSeconds: 60, WorkStart: "09:00", WorkEnd: "18:00", Timezone: "Asia/Shanghai", Enabled: true, Filters: map[string]any{}}).Error; e != nil {
+		t.Fatal(e)
+	}
+	log, e = s.Sync(ctx, "test_stub", "manual")
 	if !errors.Is(e, collector.ErrUnimplemented) || log.Error != "未实现，待抓包" {
 		t.Fatal(log, e)
 	}
 }
 func TestIntervalsAndValidation(t *testing.T) {
-	cfg := model.Collector{Kind: "fault_repair", IntervalSeconds: 30, WorkIntervalSeconds: 10, OffIntervalSeconds: 60, WorkStart: "22:00", WorkEnd: "06:00", Timezone: "UTC"}
+	cfg := model.Collector{Kind: "tickethub", IntervalSeconds: 30, WorkIntervalSeconds: 10, OffIntervalSeconds: 60, WorkStart: "22:00", WorkEnd: "06:00", Timezone: "UTC"}
 	if e := Validate(cfg, false); e != nil {
 		t.Fatal(e)
 	}
@@ -187,11 +191,11 @@ func TestSyncErrorDetailAndLockSkip(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	s.Now = func() time.Time { return now }
-	s.Registry.Register(&fakeCollector{Stub: collector.Stub{Type: "fault_repair"}})
-	s.DB.Model(&model.Collector{}).Where("kind = ?", "fault_repair").Updates(map[string]any{"enabled": true, "upstream_account_id": 1})
+	s.Registry.Register(&fakeCollector{Stub: collector.Stub{Type: "tickethub"}})
+	s.DB.Model(&model.Collector{}).Where("kind = ?", "tickethub").Updates(map[string]any{"enabled": true, "upstream_account_id": 1})
 
 	s.Upstream = &errAccounts{err: errors.New("平台返回 HTTP 429 Too Many Requests")}
-	log, e := s.Sync(ctx, "fault_repair", "manual")
+	log, e := s.Sync(ctx, "tickethub", "manual")
 	if e == nil {
 		t.Fatal("应返回错误")
 	}
@@ -199,18 +203,18 @@ func TestSyncErrorDetailAndLockSkip(t *testing.T) {
 		t.Fatalf("真实错误未写入 sync_logs：%q", log.Error)
 	}
 	var cfg model.Collector
-	s.DB.First(&cfg, "kind = ?", "fault_repair")
+	s.DB.First(&cfg, "kind = ?", "tickethub")
 	if cfg.Failures != 1 {
 		t.Fatalf("failures=%d", cfg.Failures)
 	}
 
 	now = now.Add(time.Hour)
 	s.Upstream = &errAccounts{err: cache.ErrLock}
-	log2, _ := s.Sync(ctx, "fault_repair", "manual")
+	log2, _ := s.Sync(ctx, "tickethub", "manual")
 	if log2.Error != "" {
 		t.Fatalf("锁冲突应静默跳过，error=%q", log2.Error)
 	}
-	s.DB.First(&cfg, "kind = ?", "fault_repair")
+	s.DB.First(&cfg, "kind = ?", "tickethub")
 	if cfg.Failures != 1 {
 		t.Fatalf("锁冲突不应累计 failures：%d", cfg.Failures)
 	}
