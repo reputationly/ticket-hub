@@ -183,7 +183,13 @@ func (s *Server) updateUser(c *gin.Context) {
 	})
 }
 func (s *Server) deleteUser(c *gin.Context) {
-	s.mutate(c, "删除用户", func(tx *gorm.DB, u *model.User) error { return tx.Delete(u).Error })
+	s.mutate(c, "删除用户", func(tx *gorm.DB, u *model.User) error {
+		// 用户删除后订阅也必须清掉，否则留下指向不存在用户的孤儿订阅。
+		if e := tx.Where("user_id = ?", u.ID).Delete(&model.Subscription{}).Error; e != nil {
+			return e
+		}
+		return tx.Delete(u).Error
+	})
 }
 func (s *Server) disableUser(c *gin.Context) {
 	s.mutate(c, "禁用用户", func(tx *gorm.DB, u *model.User) error {

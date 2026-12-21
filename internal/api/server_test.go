@@ -170,7 +170,15 @@ func TestUsersLifecycle(t *testing.T) {
 	status(t, request(t, f.router, "POST", "/api/auth/login", `{"username":"member","password":"重置后的密码123"}`, nil), 401)
 	status(t, request(t, f.router, "PUT", createURL, `{"username":"member","role":"user","enabled":true}`, admin), 200)
 	member = loginAs(t, f.router, "member", "重置后的密码123")
+	if e := f.db.Create(&model.Subscription{UserID: id, Enabled: true, Channels: []string{"email"}}).Error; e != nil {
+		t.Fatal(e)
+	}
 	status(t, request(t, f.router, "DELETE", createURL, "", admin), 200)
+	var subCount int64
+	f.db.Model(&model.Subscription{}).Where("user_id = ?", id).Count(&subCount)
+	if subCount != 0 {
+		t.Fatalf("删除用户后残留订阅记录：%d", subCount)
+	}
 	status(t, request(t, f.router, "GET", "/api/auth/me", "", member), 401)
 	status(t, request(t, f.router, "GET", createURL, "", admin), 404)
 	w = request(t, f.router, "GET", "/api/admin/audit-logs?page_size=100", "", admin)
