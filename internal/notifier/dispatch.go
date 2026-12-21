@@ -152,7 +152,12 @@ func (s *Service) Dispatch(ctx context.Context, eventID uint) error {
 			}
 		}
 		for _, sub := range subs {
-			if !sub.Enabled || !Matches(model.Conditions{Kinds: sub.Kinds, Sites: sub.Sites, EventTypes: sub.EventTypes}, ticket, event) {
+			// 个人订阅只对「新建工单」发通知；状态变更（ticket.status_changed）和字段更新
+			// （ticket.updated）只写工单事件时间线，不再触发邮件/站内/短信。
+			if !sub.Enabled || event.Type != "ticket.created" {
+				continue
+			}
+			if !Matches(model.Conditions{Kinds: sub.Kinds, Sites: sub.Sites}, ticket, event) {
 				continue
 			}
 			// 订阅没有状态白名单，这里兜底：终态（已完成/已取消…）的工单不再提醒

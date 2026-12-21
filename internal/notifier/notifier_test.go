@@ -462,3 +462,54 @@ func TestEmailAggregatedPerEvent(t *testing.T) {
 		t.Fatalf("取消订阅后 To 不对：%+v", mails2)
 	}
 }
+
+// 个人订阅只在「新建工单」时通知：状态变更、字段更新都不再发通知（方案 A）。
+func TestSubscriptionOnlyNotifiesCreated(t *testing.T) {
+	ctx := context.Background()
+	s, _ := setup(t)
+	s.Now = time.Now
+	s.PublicURL = func(context.Context) (string, error) { return "", nil }
+	u := model.User{Username: "onlynew", PasswordHash: "x", Enabled: true, Email: "onlynew@example.com"}
+	create(t, s.DB, &u)
+	create(t, s.DB, &model.Channel{Type: "email", Name: "邮件", Enabled: true})
+	create(t, s.DB, &model.Subscription{UserID: u.ID, Enabled: true, Channels: []string{"email"}})
+
+	tk := model.Ticket{Kind: "tickethub", UpstreamID: "ONLY-1", Title: "新单", Status: "待维修"}
+	ev := event(t, s, tk)
+	if e := s.Dispatch(ctx, ev.ID); e != nil {
+		t.Fatal(e)
+	}
+	var n1 int64
+	s.DB.Model(&model.NotifyJob{}).Where("event_id = ?", ev.ID).Count(&n1)
+	if n1 == 0 {
+		t.Fatal("新建工单应通知")
+	}
+
+	tk.Status = "维修中"
+	ev2 := event(t, s, tk)
+	if ev2.Type != "ticket.status_changed" {
+		t.Fatalf("事件类型=%s", ev2.Type)
+	}
+	if e := s.Dispatch(ctx, ev2.ID); e != nil {
+		t.Fatal(e)
+	}
+	var n2 int64
+	s.DB.Model(&model.NotifyJob{}).Where("event_id = ?", ev2.ID).Count(&n2)
+	if n2 != 0 {
+		t.Fatalf("状态变更不应再通知，jobs=%d", n2)
+	}
+
+	tk.Title = "新标题"
+	ev3 := event(t, s, tk)
+	if ev3.Type != "ticket.updated" {
+		t.Fatalf("事件类型=%s", ev3.Type)
+	}
+	if e := s.Dispatch(ctx, ev3.ID); e != nil {
+		t.Fatal(e)
+	}
+	var n3 int64
+	s.DB.Model(&model.NotifyJob{}).Where("event_id = ?", ev3.ID).Count(&n3)
+	if n3 != 0 {
+		t.Fatalf("字段更新不应再通知，jobs=%d", n3)
+	}
+}
