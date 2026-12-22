@@ -17,7 +17,7 @@ const Mask = "********"
 var secretKeys = map[string]bool{"access_key_id": true, "access_key_secret": true, "password": true, "webhook": true, "secret": true}
 var fields = map[string][]string{
 	"sms_aliyun": {"access_key_id", "access_key_secret", "sign_name", "template_code", "template_params"},
-	"email":      {"host", "port", "username", "password", "from", "tls", "auth", "html_template"},
+	"email":      {"host", "port", "username", "password", "from", "tls", "auth"},
 	"wecom_bot":  {"webhook"}, "feishu_bot": {"webhook", "secret"}, "inapp": {},
 }
 

@@ -180,13 +180,6 @@ const channelFields: Field[] = [
     show: (d) => d.type === "email",
   },
   {
-    name: "config.html_template",
-    label: "邮件 HTML 模板",
-    type: "textarea",
-    hint: "可使用 {{.Title}}、{{.Content}}、{{.ContentHTML}}（已转义+换行转 <br>）、{{br .Content}}、{{.TicketID}}；留空使用默认模板",
-    show: (d) => d.type === "email",
-  },
-  {
     name: "config.webhook",
     label: "机器人 Webhook",
     type: "password",

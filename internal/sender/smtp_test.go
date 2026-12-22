@@ -186,7 +186,7 @@ func TestSMTP(t *testing.T) {
 			}
 			select {
 			case data := <-messages:
-				if !strings.Contains(data, "To: <to@example.com>") || !strings.Contains(data, "Content-Type: text/html") {
+				if !strings.Contains(data, "To: <to@example.com>") || !strings.Contains(data, "Content-Type: text/plain; charset=UTF-8") {
 					t.Fatal(data)
 				}
 				if !strings.Contains(data, "\r\nDate: ") || !strings.Contains(data, "\r\nMessage-ID: <") || !strings.Contains(data, "@example.com>") {
@@ -197,7 +197,8 @@ func TestSMTP(t *testing.T) {
 					t.Fatal(data)
 				}
 				decoded, e := io.ReadAll(base64.NewDecoder(base64.StdEncoding, strings.NewReader(parts[1])))
-				if e != nil || !strings.Contains(string(decoded), "&lt;script&gt;") {
+				// 纯文本邮件不再做 HTML 转义，内容原样显示（不会被执行）；首行是标题
+				if e != nil || string(decoded) != "工单提醒\r\n\r\n<script>不能执行</script>" {
 					t.Fatal(string(decoded), e)
 				}
 			case <-time.After(time.Second):
@@ -216,9 +217,6 @@ func TestSMTP(t *testing.T) {
 	s := &SMTP{}
 	if e := s.Send(context.Background(), model.Channel{}, model.Delivery{}, 0); e == nil {
 		t.Fatal("空地址未拒绝")
-	}
-	if e := s.Send(context.Background(), model.Channel{Config: map[string]any{"from": "from@example.com", "html_template": "{{.Missing}}"}}, model.Delivery{Email: "to@example.com"}, 0); e == nil {
-		t.Fatal("模板错误未拒绝")
 	}
 }
 
@@ -374,8 +372,8 @@ func TestSMTPMultiTo(t *testing.T) {
 	}
 }
 
-// 默认 HTML 模板要把换行变成 <br>，不能只依赖 white-space:pre-wrap（部分客户端会丢掉 CSS）。
-func TestSMTPMultilineContentUsesBR(t *testing.T) {
+// 纯文本邮件：正文原样（CRLF 换行），不输出 HTML 标签/转义。
+func TestSMTPPlainTextMultiline(t *testing.T) {
 	addr, tc, messages := fakeSMTP(t, "none", false)
 	host, port, _ := net.SplitHostPort(addr)
 	cfg := map[string]any{"host": host, "port": port, "from": "from@example.com", "tls": "none"}
@@ -383,6 +381,9 @@ func TestSMTPMultilineContentUsesBR(t *testing.T) {
 		t.Fatal(e)
 	}
 	data := <-messages
+	if !strings.Contains(data, "Content-Type: text/plain; charset=UTF-8") {
+		t.Fatalf("应为 text/plain 邮件：%s", data)
+	}
 	parts := strings.SplitN(data, "\r\n\r\n", 2)
 	if len(parts) != 2 {
 		t.Fatal(data)
@@ -392,10 +393,10 @@ func TestSMTPMultilineContentUsesBR(t *testing.T) {
 		t.Fatal(e)
 	}
 	body := string(decoded)
-	if !strings.Contains(body, "第一行<br>") || !strings.Contains(body, "第二行<br>") || !strings.Contains(body, "第四行 &lt;x&gt;") {
-		t.Fatalf("换行没有转成 <br>：%s", body)
+	if body != "标题\r\n\r\n第一行\r\n第二行\r\n\r\n第四行 <x>" {
+		t.Fatalf("纯文本正文/换行不对：%q", body)
 	}
-	if strings.Contains(body, "white-space") {
-		t.Fatalf("默认模板不应再依赖 white-space:pre-wrap：%s", body)
+	if strings.Contains(body, "<br>") || strings.Contains(body, "&lt;") {
+		t.Fatalf("不应再输出 HTML 转义/标签：%s", body)
 	}
 }

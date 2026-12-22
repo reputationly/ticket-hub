@@ -1,15 +1,12 @@
 package sender
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	htmlstd "html"
-	"html/template"
 	"mime"
 	"net"
 	"net/mail"
@@ -23,23 +20,6 @@ import (
 
 type TLSConfig = *tls.Config
 type SMTP struct{ TLSConfig *tls.Config }
-
-// 默认邮件 HTML：用 <br> 做换行（不依赖 white-space:pre-wrap，部分邮件客户端会丢掉该 CSS）。
-const defaultHTML = "<h3>{{.Title}}</h3><div>{{.ContentHTML}}</div>"
-
-type smtpTemplateData struct {
-	model.Delivery
-	// ContentHTML 是 Content 转义后把换行变成 <br> 的版本，给默认 HTML 模板用。
-	ContentHTML template.HTML
-}
-
-// htmlLines 把纯文本内容转成 HTML：先转义，再把换行替换成 <br>。
-// 不再依赖 white-space:pre-wrap（部分邮件客户端不支持，会把整封邮件挤成一行）。
-func htmlLines(s string) template.HTML {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	return template.HTML(strings.ReplaceAll(htmlstd.EscapeString(s), "\n", "<br>\n"))
-}
 
 // messageID 生成唯一 Message-ID；网易、QQ 等收件侧对缺少 Date/Message-ID 的
 // 邮件更容易判为垃圾邮件，取随机失败时退化为纳秒时间戳。
@@ -167,18 +147,16 @@ func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ u
 		// 手动测试只发本人，不带收件人配置里的抄送
 		cc = nil
 	}
-	html := Text(ch.Config, "html_template")
-	if html == "" {
-		html = defaultHTML
+	// 纯文本邮件：第一行是工单标题（与 Subject 相同，对应原来 HTML 的 <h3>），
+	// 空一行后是模板渲染结果；换行统一成 CRLF，不再有 HTML 模板。
+	title := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(d.Title, "\r", ""), "\n", ""))
+	plain := d.Content
+	if title != "" {
+		plain = title + "\r\n\r\n" + plain
 	}
-	tpl, e := template.New("邮件").Funcs(template.FuncMap{"br": htmlLines}).Option("missingkey=error").Parse(html)
-	if e != nil {
-		return errors.New("邮件模板错误")
-	}
-	var body bytes.Buffer
-	if e = tpl.Execute(&body, smtpTemplateData{Delivery: d, ContentHTML: htmlLines(d.Content)}); e != nil {
-		return errors.New("邮件模板渲染失败")
-	}
+	plain = strings.ReplaceAll(strings.ReplaceAll(plain, "\r\n", "\n"), "\r", "\n")
+	plain = strings.ReplaceAll(plain, "\n", "\r\n")
+	body := []byte(plain)
 	host := Text(ch.Config, "host")
 	addr := net.JoinHostPort(host, Text(ch.Config, "port"))
 	tc := s.TLSConfig
@@ -252,8 +230,8 @@ func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ u
 	for _, t := range tos {
 		toHeader = append(toHeader, t.String())
 	}
-	message := "From: " + from.String() + "\r\nTo: " + strings.Join(toHeader, ", ") + "\r\n" + ccHeader + "Subject: " + mime.QEncoding.Encode("UTF-8", strings.ReplaceAll(strings.ReplaceAll(d.Title, "\r", ""), "\n", "")) + "\r\nDate: " + time.Now().Format(time.RFC1123Z) + "\r\nMessage-ID: " + messageID(addressDomain(from.Address)) + "\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
-	encoded := base64.StdEncoding.EncodeToString(body.Bytes())
+	message := "From: " + from.String() + "\r\nTo: " + strings.Join(toHeader, ", ") + "\r\n" + ccHeader + "Subject: " + mime.QEncoding.Encode("UTF-8", strings.ReplaceAll(strings.ReplaceAll(d.Title, "\r", ""), "\n", "")) + "\r\nDate: " + time.Now().Format(time.RFC1123Z) + "\r\nMessage-ID: " + messageID(addressDomain(from.Address)) + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+	encoded := base64.StdEncoding.EncodeToString(body)
 	for len(encoded) > 76 {
 		message += encoded[:76] + "\r\n"
 		encoded = encoded[76:]

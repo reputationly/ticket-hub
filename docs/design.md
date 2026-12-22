@@ -119,7 +119,7 @@ type Collector interface {
 | 渠道 | 实现 | 备注 |
 |---|---|---|
 | 阿里云短信 | 官方 Go SDK `dysmsapi`，配置 AccessKey、签名、模板 Code、模板变量映射 | 模板需先在阿里云审核；短信费用，默认只对新建/紧急事件发 |
-| 邮件 | SMTP（TLS/STARTTLS），HTML 模板 | 与 IMAP 账号分开配置 |
+| 邮件 | SMTP（TLS/STARTTLS），纯文本正文 | 与 IMAP 账号分开配置 |
 | 企业微信 | 群机器人 Webhook，markdown 消息，可 @手机号 | 每机器人 20 条/分钟限频，worker 内按 Webhook 限速 |
 | 飞书 | 群机器人 Webhook，支持签名校验，卡片消息 | 100 次/分钟、5 次/秒限频 |
 | 站内 | DB + SSE 推送，H5/PC 页面角标与列表 | 永远发，作为兜底 |

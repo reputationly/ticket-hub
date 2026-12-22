@@ -43,7 +43,7 @@
 | type | config |
 | --- | --- |
 | `sms_aliyun` | `access_key_id/access_key_secret/sign_name/template_code/template_params`，映射如 `{"name":"title","state":"status"}` |
-| `email` | `host/port/username/password/from/tls/auth/html_template`；tls 为 `ssl/starttls/none`（留空按端口推断），auth 为 `auto/plain/login`（网易等只支持 AUTH LOGIN），`from` 留空回落 `username`；HTML 模板使用 `.Title/.Content/.TicketID` 等 Delivery 字段并自动 HTML 转义。详见 [邮箱与 SMTP 配置](smtp.md) |
+| `email` | `host/port/username/password/from/tls/auth`；tls 为 `ssl/starttls/none`（留空按端口推断），auth 为 `auto/plain/login`（网易等只支持 AUTH LOGIN），`from` 留空回落 `username`；邮件为正文字体纯文本（text/plain）。详见 [邮箱与 SMTP 配置](smtp.md) |
 | `wecom_bot` | `webhook`，Markdown 正文；手机号 @ 使用补充 text 消息的 `mentioned_mobile_list`（企微 Markdown 不支持此字段），两条请求都计入限额 |
 | `feishu_bot` | `webhook/secret`，交互卡片；有 open_id 时 @，无标识时显示名字文本；可选 HMAC-SHA256 签名 |
 | `inapp` | `{}`，DB 持久消息与 cache Pub/Sub |

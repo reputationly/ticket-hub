@@ -4,7 +4,7 @@
 
 | 用途 | 位置 | 用到的参数 |
 | --- | --- | --- |
-| 发通知邮件给用户 | `/api/admin/channels`，`type: "email"` | `host/port/username/password/from/tls/auth/html_template` |
+| 发通知邮件给用户 | `/api/admin/channels`，`type: "email"` | `host/port/username/password/from/tls/auth` |
 | 收上游验证码/通知邮件 | `/api/admin/mail-accounts` | `host/port/tls/username/password`（IMAP）；同账号的 `smtp_*` 仅保存，当前不用于发信 |
 
 ## 渠道字段
@@ -20,7 +20,6 @@
 | 发送者邮箱 | `from` | 否 | 留空回落到 `username`；多数服务商要求两者是同一地址 |
 | 传输加密 | `tls` | 是 | `ssl`（隐式 TLS）/`starttls`/`none`；留空时按端口推断：465 用 `ssl`，其余 `starttls` |
 | 认证方式 | `auth` | 否 | `auto`（默认）/`login`/`plain`，见下节 |
-| 邮件 HTML 模板 | `html_template` | 否 | 可用 `.Title/.Content/.TicketID` 等，留空用默认模板 |
 
 `tls` 用 `none` 只建议本地测试：凭据会明文过网络。
 
@@ -78,8 +77,7 @@ LOGO 的实现按质询关键字匹配用户名/口令两轮，不依赖固定�
     "password": "客户端授权码",
     "from": "account@example.com",
     "tls": "ssl",
-    "auth": "auto",
-    "html_template": "<h3>{{.Title}}</h3><p>{{.Content}}</p>"
+    "auth": "auto"
   }
 }
 ```
@@ -111,3 +109,8 @@ LOGO 的实现按质询关键字匹配用户名/口令两轮，不依赖固定�
 - 服务不校验 SPF/DKIM：用自有域发信时需要在 DNS 侧为发信服务配好 SPF，否则易进垃圾箱。
 - 本服务不读取 `mail-accounts` 上的 `smtp_*` 字段发信；发信只走 `email` 渠道。
 - 证书校验是真校验（不跳过），自签证书的内网中继需要换成受信任证书。
+
+## 邮件格式：纯文本
+
+邮件只发 `Content-Type: text/plain; charset=UTF-8`（base64），正文第一行是工单标题（与 Subject 相同），
+空行后是通知模板渲染出的纯文本；换行统一成标准 CRLF。**没有 HTML 模板**（`html_template` 配置已移除），不依赖任何 CSS，所有邮件客户端都能正常换行。
