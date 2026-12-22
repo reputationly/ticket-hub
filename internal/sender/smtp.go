@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	htmlstd "html"
 	"html/template"
 	"mime"
 	"net"
@@ -23,9 +24,24 @@ import (
 type TLSConfig = *tls.Config
 type SMTP struct{ TLSConfig *tls.Config }
 
-const defaultHTML = "<h3>{{.Title}}</h3><div style=\"white-space:pre-wrap\">{{.Content}}</div>"
+// 默认邮件 HTML：用 <br> 做换行（不依赖 white-space:pre-wrap，部分邮件客户端会丢掉该 CSS）。
+const defaultHTML = "<h3>{{.Title}}</h3><div>{{.ContentHTML}}</div>"
 
 // DefaultCC 邮件渠道未填「抄送邮箱」时的默认抄送地址。
+type smtpTemplateData struct {
+	model.Delivery
+	// ContentHTML 是 Content 转义后把换行变成 <br> 的版本，给默认 HTML 模板用。
+	ContentHTML template.HTML
+}
+
+// htmlLines 把纯文本内容转成 HTML：先转义，再把换行替换成 <br>。
+// 不再依赖 white-space:pre-wrap（部分邮件客户端不支持，会把整封邮件挤成一行）。
+func htmlLines(s string) template.HTML {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return template.HTML(strings.ReplaceAll(htmlstd.EscapeString(s), "\n", "<br>\n"))
+}
+
 const DefaultCC = "ops@example.com"
 
 // messageID 生成唯一 Message-ID；网易、QQ 等收件侧对缺少 Date/Message-ID 的
@@ -159,12 +175,12 @@ func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ u
 	if html == "" {
 		html = defaultHTML
 	}
-	tpl, e := template.New("邮件").Option("missingkey=error").Parse(html)
+	tpl, e := template.New("邮件").Funcs(template.FuncMap{"br": htmlLines}).Option("missingkey=error").Parse(html)
 	if e != nil {
 		return errors.New("邮件模板错误")
 	}
 	var body bytes.Buffer
-	if e = tpl.Execute(&body, d); e != nil {
+	if e = tpl.Execute(&body, smtpTemplateData{Delivery: d, ContentHTML: htmlLines(d.Content)}); e != nil {
 		return errors.New("邮件模板渲染失败")
 	}
 	host := Text(ch.Config, "host")

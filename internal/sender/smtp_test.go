@@ -377,3 +377,29 @@ func TestSMTPMultiTo(t *testing.T) {
 		t.Fatalf("To/Cc 头不对：%s", msg)
 	}
 }
+
+// 默认 HTML 模板要把换行变成 <br>，不能只依赖 white-space:pre-wrap（部分客户端会丢掉 CSS）。
+func TestSMTPMultilineContentUsesBR(t *testing.T) {
+	addr, tc, messages := fakeSMTP(t, "none", false)
+	host, port, _ := net.SplitHostPort(addr)
+	cfg := map[string]any{"host": host, "port": port, "from": "from@example.com", "tls": "none"}
+	if e := (&SMTP{tc}).Send(context.Background(), model.Channel{Config: cfg}, model.Delivery{Email: "to@example.com", Title: "标题", Content: "第一行\n第二行\n\n第四行 <x>"}, 0); e != nil {
+		t.Fatal(e)
+	}
+	data := <-messages
+	parts := strings.SplitN(data, "\r\n\r\n", 2)
+	if len(parts) != 2 {
+		t.Fatal(data)
+	}
+	decoded, e := io.ReadAll(base64.NewDecoder(base64.StdEncoding, strings.NewReader(parts[1])))
+	if e != nil {
+		t.Fatal(e)
+	}
+	body := string(decoded)
+	if !strings.Contains(body, "第一行<br>") || !strings.Contains(body, "第二行<br>") || !strings.Contains(body, "第四行 &lt;x&gt;") {
+		t.Fatalf("换行没有转成 <br>：%s", body)
+	}
+	if strings.Contains(body, "white-space") {
+		t.Fatalf("默认模板不应再依赖 white-space:pre-wrap：%s", body)
+	}
+}

@@ -189,7 +189,7 @@ const channelFields: Field[] = [
     name: "config.html_template",
     label: "邮件 HTML 模板",
     type: "textarea",
-    hint: "可使用 {{.Title}}、{{.Content}}、{{.TicketID}}，留空使用默认模板",
+    hint: "可使用 {{.Title}}、{{.Content}}、{{.ContentHTML}}（已转义+换行转 <br>）、{{br .Content}}、{{.TicketID}}；留空使用默认模板",
     show: (d) => d.type === "email",
   },
   {
