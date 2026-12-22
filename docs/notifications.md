@@ -117,3 +117,19 @@ TEST_PG_DSN='postgres://...' TEST_REDIS_URL='redis://127.0.0.1:6379/15' go test 
 - 状态变更（`ticket.status_changed`）与字段更新（`ticket.updated`）只写工单事件时间线，不再触发订阅通知
 - 终态过滤保留（新建时状态已是已完成等也不发）
 - 管理员规则若启用，仍按其自身 conditions（含 event_types）匹配，不受此限制
+
+## 自定义邮箱字段（超级管理员）
+
+- 管理 → 自定义邮箱字段：`/api/admin/email-fields`（GET/POST/PUT/DELETE，仅管理员）
+- 字段 `name` + `value`，按 id 顺序在**邮件正文渲染结果之后**追加若干行 `字段名：内容`；
+  只作用于邮件渠道，站内消息/短信/测试通知不变
+- 修改字段名或内容后，**下一封新邮件**即使用新值；没有字段时不追加任何内容
+- 初始 8 个字段（报道方式 / 报单人单位 / 报单人姓名 / 报单人电话 / 受益客户名称 / 受益客户联系人 / 受益客户联系方式 / 受益客户所在国）
+  只插入生产数据库，不进代码仓库
+
+## Bullbat 系统链接（`.UpstreamLink`）
+
+- 默认模板在「工单链接」下一行显示 `Bullbat系统链接：{BusinessBase}/ticket-hub/detail/{upstream_id}`
+- 地址基址取 `tickethub` 采集器绑定的上游账号的 `business_base`（换 IP 只需改上游账号，无需改代码）
+- 仅 tickethub 有该规则；其它工单类型（如 link_recovery）无链接时该行不显示（模板用 `{{if .UpstreamLink}}` 包裹）
+- 模板变量：`{{.UpstreamLink}}` 或 `{{.Fields.upstream_link}}`

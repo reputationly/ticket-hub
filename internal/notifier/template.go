@@ -20,7 +20,8 @@ const DefaultTemplate = `您好：
 
 工单编号：{{.Fields.upstream_id}}
 工单链接：{{.Link}}
-当前状态：{{.Fields.status}}
+{{if .UpstreamLink}}Bullbat系统链接：{{.UpstreamLink}}
+{{end}}当前状态：{{.Fields.status}}
 工单来源：{{.Fields.source}}
 报障责任人：{{.Fields.creator}}
 当前操作人：{{.Fields.operator}}
@@ -60,6 +61,8 @@ type TemplateData struct {
 	// Fields 是把工单原始数据扁平化后的可读字段（sn/model/idc/rack/fault_* …）加基础字段。
 	// 模板里写 {{.Fields.sn}}、{{.Fields.fault_detail}} 即可；缺的字段是空串（不会 missingkey 报错）。
 	Fields map[string]string
+	// UpstreamLink 上游工单系统（Bullbat）的详情链接；没有已知地址规则时为空串。
+	UpstreamLink string
 }
 type limitedBuffer struct{ bytes.Buffer }
 
@@ -69,9 +72,13 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	}
 	return b.Buffer.Write(p)
 }
-func Render(source string, t model.Ticket, e model.TicketEvent, publicURL string) (string, error) {
+func Render(source string, t model.Ticket, e model.TicketEvent, publicURL string, upstreamLink ...string) (string, error) {
 	if source == "" {
 		source = DefaultTemplate
+	}
+	upLink := ""
+	if len(upstreamLink) > 0 {
+		upLink = upstreamLink[0]
 	}
 	if len(source) > 16<<10 {
 		return "", errors.New("模板不能超过 16KB")
@@ -81,7 +88,9 @@ func Render(source string, t model.Ticket, e model.TicketEvent, publicURL string
 		return "", errors.New("模板语法错误")
 	}
 	link := strings.TrimRight(publicURL, "/") + fmt.Sprintf("/tickets/%d", t.ID)
-	data := TemplateData{Ticket: t, Event: e, Link: link, KindName: collector.Name(t.Kind), EventName: EventName(e.Type), Fields: templateFields(t, e, link)}
+	fields := templateFields(t, e, link)
+	fields["upstream_link"] = upLink
+	data := TemplateData{Ticket: t, Event: e, Link: link, KindName: collector.Name(t.Kind), EventName: EventName(e.Type), Fields: fields, UpstreamLink: upLink}
 	var out limitedBuffer
 	err = tpl.Execute(&out, data)
 	if err != nil {

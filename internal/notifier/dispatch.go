@@ -78,6 +78,13 @@ func (s *Service) Dispatch(ctx context.Context, eventID uint) error {
 		if e := tx.Where("enabled = ?", true).Order("id ASC").Find(&channels).Error; e != nil {
 			return e
 		}
+		// 自定义邮箱字段（仅追加到邮件正文，站内/短信不受影响）
+		var emailFields []model.EmailField
+		if e := tx.Order("id ASC").Find(&emailFields).Error; e != nil {
+			return e
+		}
+		// 上游系统（Bullbat）的工单详情链接，模板里可用 {{.UpstreamLink}}
+		upstreamLink := UpstreamTicketLink(tx, ticket.Kind, ticket.UpstreamID)
 		byUser := map[uint]model.User{}
 		bySub := map[uint]model.Subscription{}
 		byChannel := map[uint]model.Channel{}
@@ -190,7 +197,7 @@ func (s *Service) Dispatch(ctx context.Context, eventID uint) error {
 				emailGroups[dest.channel.ID] = append(emailGroups[dest.channel.ID], dest)
 				continue
 			}
-			content, e := Render(dest.source, ticket, event, publicURL)
+			content, e := Render(dest.source, ticket, event, publicURL, upstreamLink)
 			if e != nil {
 				return e
 			}
@@ -245,10 +252,11 @@ func (s *Service) Dispatch(ctx context.Context, eventID uint) error {
 			if len(tos) == 0 {
 				continue
 			}
-			content, e := Render(dests[0].source, ticket, event, publicURL)
+			content, e := Render(dests[0].source, ticket, event, publicURL, upstreamLink)
 			if e != nil {
 				return e
 			}
+			content = AppendEmailFields(content, emailFields)
 			delivery := model.Delivery{TicketID: ticket.ID, Title: ticket.Title, Content: content, Email: strings.Join(tos, ", "), Variables: TemplateVariables(ticket, event.Type, publicURL)}
 			job := model.NotifyJob{DedupeKey: fmt.Sprintf("e:%d:mail:%d", event.ID, channelID), EventID: event.ID, ChannelID: channelID, ChannelType: "email", Delivery: delivery, Status: "pending", NextAttemptAt: now}
 			result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&job)

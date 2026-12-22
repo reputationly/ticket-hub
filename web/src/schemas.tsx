@@ -644,6 +644,24 @@ export const resources: Resource[] = [
     ],
   },
   {
+    key: "email-fields",
+    title: "自定义邮箱字段",
+    description: "附加在通知邮件正文末尾的字段（字段名 + 内容）；修改后对新发送的邮件生效。",
+    icon: <MailOutlined />,
+    endpoint: "/admin/email-fields",
+    paged: false,
+    defaults: { name: "", value: "" },
+    fields: [
+      { name: "name", label: "字段名", required: true },
+      { name: "value", label: "内容", type: "textarea", required: true },
+    ],
+    columns: [
+      { key: "name", label: "字段名" },
+      { key: "value", label: "内容" },
+      { key: "updated_at", label: "更新时间", format: "time" },
+    ],
+  },
+  {
     key: "notify-jobs",
     title: "发送日志",
     description: "追踪通知投递、失败原因与重试，可手动重新入队。",

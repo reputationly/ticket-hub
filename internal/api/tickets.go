@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/reputationly/ticket-hub/internal/model"
+	"github.com/reputationly/ticket-hub/internal/notifier"
 	"gorm.io/gorm"
 )
 
@@ -82,7 +83,8 @@ func (s *Server) getTicket(c *gin.Context) {
 		internal(c)
 		return
 	}
-	ok(c, gin.H{"ticket": t, "events": events})
+	upstreamLink := notifier.UpstreamTicketLink(s.db.WithContext(c.Request.Context()), t.Kind, t.UpstreamID)
+	ok(c, gin.H{"ticket": t, "events": events, "upstream_link": upstreamLink})
 }
 func (s *Server) injectTicket(c *gin.Context) {
 	var req model.Ticket

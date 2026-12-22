@@ -129,7 +129,8 @@ func (s *Server) previewTemplate(c *gin.Context) {
 		internal(c)
 		return
 	}
-	text, e := notifier.Render(req.Template, req.Ticket, req.Event, settings.PublicURL)
+	upstreamLink := notifier.UpstreamTicketLink(s.db.WithContext(c.Request.Context()), req.Ticket.Kind, req.Ticket.UpstreamID)
+	text, e := notifier.Render(req.Template, req.Ticket, req.Event, settings.PublicURL, upstreamLink)
 	if e != nil {
 		fail(c, 400, "invalid_request", e.Error())
 		return

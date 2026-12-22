@@ -513,3 +513,115 @@ func TestSubscriptionOnlyNotifiesCreated(t *testing.T) {
 		t.Fatalf("字段更新不应再通知，jobs=%d", n3)
 	}
 }
+
+// 自定义邮箱字段：附加到邮件正文末尾；管理员修改字段名/内容后新邮件体现；站内消息不受影响。
+func TestEmailAppendsCustomFields(t *testing.T) {
+	ctx := context.Background()
+	s, _ := setup(t)
+	s.Now = time.Now
+	s.PublicURL = func(context.Context) (string, error) { return "https://t.example.com", nil }
+	u := model.User{Username: "mailuser", PasswordHash: "x", Enabled: true, Email: "mailuser@example.com"}
+	create(t, s.DB, &u)
+	create(t, s.DB, &model.Channel{Type: "email", Name: "邮件", Enabled: true})
+	create(t, s.DB, &model.Subscription{UserID: u.ID, Enabled: true, Channels: []string{"email"}})
+	f1 := model.EmailField{Name: "报道方式", Value: "代报"}
+	f2 := model.EmailField{Name: "报单人姓名", Value: "测试用户"}
+	create(t, s.DB, &f1, &f2)
+
+	ev := event(t, s, model.Ticket{Kind: "tickethub", UpstreamID: "EF-1", Title: "自定义字段测试", Status: "待维修"})
+	if e := s.Dispatch(ctx, ev.ID); e != nil {
+		t.Fatal(e)
+	}
+	var mails []model.NotifyJob
+	s.DB.Where("channel_type = ? AND event_id = ?", "email", ev.ID).Find(&mails)
+	if len(mails) != 1 {
+		t.Fatalf("邮件任务=%d", len(mails))
+	}
+	content := mails[0].Delivery.Content
+	if !strings.Contains(content, "报道方式：代报") || !strings.Contains(content, "报单人姓名：测试用户") {
+		t.Fatalf("新邮件未包含自定义字段：%s", content)
+	}
+	var inapp model.NotifyJob
+	s.DB.Where("channel_type = ? AND event_id = ?", "inapp", ev.ID).First(&inapp)
+	if strings.Contains(inapp.Delivery.Content, "报道方式") {
+		t.Fatal("站内消息不应包含自定义邮箱字段")
+	}
+
+	// 管理员改字段名和内容 → 下一封邮件用新值（顺序仍按 id）
+	s.DB.Model(&model.EmailField{}).Where("id = ?", f1.ID).Updates(map[string]any{"name": "报送方式", "value": "现场代报"})
+	s.DB.Model(&model.EmailField{}).Where("id = ?", f2.ID).Updates(map[string]any{"value": "测试用户（工程师）"})
+	ev2 := event(t, s, model.Ticket{Kind: "tickethub", UpstreamID: "EF-2", Title: "自定义字段测试2", Status: "待维修"})
+	if e := s.Dispatch(ctx, ev2.ID); e != nil {
+		t.Fatal(e)
+	}
+	var mails2 []model.NotifyJob
+	s.DB.Where("channel_type = ? AND event_id = ?", "email", ev2.ID).Find(&mails2)
+	if len(mails2) != 1 {
+		t.Fatalf("第二封邮件任务=%d", len(mails2))
+	}
+	c2 := mails2[0].Delivery.Content
+	if !strings.Contains(c2, "报送方式：现场代报") || !strings.Contains(c2, "报单人姓名：测试用户（工程师）") || strings.Contains(c2, "报道方式：代报") {
+		t.Fatalf("修改后邮件内容没更新：%s", c2)
+	}
+}
+
+// 上游 Bullbat 工单链接：tickethub 用绑定账号的 business_base 拼 /ticket-hub/detail/<id>
+func TestUpstreamTicketLink(t *testing.T) {
+	s, _ := setup(t)
+	acc := model.UpstreamAccount{Name: "Bullbat", Type: "token", BusinessBase: "http://10.0.0.8:65301/"}
+	create(t, s.DB, &acc)
+	create(t, s.DB, &model.Collector{Kind: "tickethub", Name: "代维工单", Enabled: true, UpstreamAccountID: acc.ID})
+	if got := UpstreamTicketLink(s.DB, "tickethub", "5"); got != "http://10.0.0.8:65301/ticket-hub/detail/5" {
+		t.Fatalf("link=%q", got)
+	}
+	if got := UpstreamTicketLink(s.DB, "link_recovery", "5"); got != "" {
+		t.Fatalf("非 tickethub 不应有链接：%q", got)
+	}
+}
+
+// 默认模板在「工单链接」下面显示 Bullbat 系统链接；没有上游链接时不显示这一行。
+func TestDefaultTemplateBullbatLinkLine(t *testing.T) {
+	tk := model.Ticket{ID: 9, Kind: "tickethub", UpstreamID: "5", Title: "工单", Status: "待维修"}
+	ul := "http://180.184.100.248:65301/ticket-hub/detail/5"
+	out, e := Render("", tk, model.TicketEvent{Type: "ticket.created"}, "https://t.example.com", ul)
+	if e != nil {
+		t.Fatal(e)
+	}
+	want := "工单链接：https://t.example.com/tickets/9\nBullbat系统链接：" + ul + "\n当前状态：待维修"
+	if !strings.Contains(out, want) {
+		t.Fatalf("Bullbat 链接位置不对：\n%s", out)
+	}
+	out2, e := Render("", tk, model.TicketEvent{Type: "ticket.created"}, "https://t.example.com")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if strings.Contains(out2, "Bullbat系统链接") {
+		t.Fatalf("没有链接时不应显示该行：\n%s", out2)
+	}
+}
+
+// dispatch 会把 tickethub 采集器绑定的上游账号地址拼出的 Bullbat 链接填进模板。
+func TestDispatchIncludesUpstreamLink(t *testing.T) {
+	ctx := context.Background()
+	s, _ := setup(t)
+	s.Now = time.Now
+	s.PublicURL = func(context.Context) (string, error) { return "https://t.example.com", nil }
+	u := model.User{Username: "linkuser", PasswordHash: "x", Enabled: true, Email: "linkuser@example.com"}
+	create(t, s.DB, &u)
+	create(t, s.DB, &model.Channel{Type: "email", Name: "邮件", Enabled: true})
+	create(t, s.DB, &model.Subscription{UserID: u.ID, Enabled: true, Channels: []string{"email"}})
+	acc := model.UpstreamAccount{Name: "Bullbat", Type: "token", BusinessBase: "http://180.184.100.248:65301"}
+	create(t, s.DB, &acc)
+	create(t, s.DB, &model.Collector{Kind: "tickethub", Name: "代维工单", Enabled: true, UpstreamAccountID: acc.ID})
+	ev := event(t, s, model.Ticket{Kind: "tickethub", UpstreamID: "5", Title: "新单", Status: "待维修"})
+	if e := s.Dispatch(ctx, ev.ID); e != nil {
+		t.Fatal(e)
+	}
+	var mail model.NotifyJob
+	if e := s.DB.Where("channel_type = ? AND event_id = ?", "email", ev.ID).First(&mail).Error; e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(mail.Delivery.Content, "Bullbat系统链接：http://180.184.100.248:65301/ticket-hub/detail/5") {
+		t.Fatalf("邮件里没有 Bullbat 链接：\n%s", mail.Delivery.Content)
+	}
+}

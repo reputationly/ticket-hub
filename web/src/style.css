@@ -1462,3 +1462,24 @@ pre {
 .audit-change { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: baseline; font-size: 12px; line-height: 1.5; }
 .audit-change .audit-old { color: #9a5b00; word-break: break-all; }
 .audit-change .audit-new { color: #137a4c; word-break: break-all; }
+
+/* 工单详情：上游工单字段（Bullbat） */
+.upstream-ticket-panel {
+  margin-top: 22px;
+}
+.upstream-ticket-panel .ant-card-body {
+  padding-top: 10px;
+}
+.upstream-sub {
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+  margin: 16px 0 6px;
+}
+.upstream-list {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 12px;
+  line-height: 1.9;
+  word-break: break-all;
+}
