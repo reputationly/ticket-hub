@@ -83,6 +83,11 @@ func (s *Service) Dispatch(ctx context.Context, eventID uint) error {
 		if e := tx.Order("id ASC").Find(&emailFields).Error; e != nil {
 			return e
 		}
+		// 邮件收件人配置：主送追加在订阅者之后；抄送放 Cc。
+		var emailRecipients []model.EmailRecipient
+		if e := tx.Order("id ASC").Find(&emailRecipients).Error; e != nil {
+			return e
+		}
 		// 上游系统（Bullbat）的工单详情链接，模板里可用 {{.UpstreamLink}}
 		upstreamLink := UpstreamTicketLink(tx, ticket.Kind, ticket.UpstreamID)
 		byUser := map[uint]model.User{}
@@ -249,15 +254,47 @@ func (s *Service) Dispatch(ctx context.Context, eventID uint) error {
 				seen[key] = true
 				tos = append(tos, addr)
 			}
+			// 配置的主送邮箱追加在最后（例如 ops@example.com）
+			for _, r := range emailRecipients {
+				if r.Kind != "to" {
+					continue
+				}
+				addr := strings.TrimSpace(r.Email)
+				if addr == "" {
+					continue
+				}
+				key := strings.ToLower(addr)
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				tos = append(tos, addr)
+			}
 			if len(tos) == 0 {
 				continue
+			}
+			ccs := make([]string, 0)
+			for _, r := range emailRecipients {
+				if r.Kind != "cc" {
+					continue
+				}
+				addr := strings.TrimSpace(r.Email)
+				if addr == "" {
+					continue
+				}
+				key := strings.ToLower(addr)
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				ccs = append(ccs, addr)
 			}
 			content, e := Render(dests[0].source, ticket, event, publicURL, upstreamLink)
 			if e != nil {
 				return e
 			}
 			content = AppendEmailFields(content, emailFields)
-			delivery := model.Delivery{TicketID: ticket.ID, Title: ticket.Title, Content: content, Email: strings.Join(tos, ", "), Variables: TemplateVariables(ticket, event.Type, publicURL)}
+			delivery := model.Delivery{TicketID: ticket.ID, Title: ticket.Title, Content: content, Email: strings.Join(tos, ", "), Cc: ccs, Variables: TemplateVariables(ticket, event.Type, publicURL)}
 			job := model.NotifyJob{DedupeKey: fmt.Sprintf("e:%d:mail:%d", event.ID, channelID), EventID: event.ID, ChannelID: channelID, ChannelType: "email", Delivery: delivery, Status: "pending", NextAttemptAt: now}
 			result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&job)
 			if result.Error != nil {

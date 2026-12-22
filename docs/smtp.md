@@ -4,7 +4,7 @@
 
 | 用途 | 位置 | 用到的参数 |
 | --- | --- | --- |
-| 发通知邮件给用户 | `/api/admin/channels`，`type: "email"` | `host/port/username/password/from/tls/auth/html_template/cc` |
+| 发通知邮件给用户 | `/api/admin/channels`，`type: "email"` | `host/port/username/password/from/tls/auth/html_template` |
 | 收上游验证码/通知邮件 | `/api/admin/mail-accounts` | `host/port/tls/username/password`（IMAP）；同账号的 `smtp_*` 仅保存，当前不用于发信 |
 
 ## 渠道字段

@@ -27,7 +27,6 @@ type SMTP struct{ TLSConfig *tls.Config }
 // 默认邮件 HTML：用 <br> 做换行（不依赖 white-space:pre-wrap，部分邮件客户端会丢掉该 CSS）。
 const defaultHTML = "<h3>{{.Title}}</h3><div>{{.ContentHTML}}</div>"
 
-// DefaultCC 邮件渠道未填「抄送邮箱」时的默认抄送地址。
 type smtpTemplateData struct {
 	model.Delivery
 	// ContentHTML 是 Content 转义后把换行变成 <br> 的版本，给默认 HTML 模板用。
@@ -41,8 +40,6 @@ func htmlLines(s string) template.HTML {
 	s = strings.ReplaceAll(s, "\r", "\n")
 	return template.HTML(strings.ReplaceAll(htmlstd.EscapeString(s), "\n", "<br>\n"))
 }
-
-const DefaultCC = "ops@example.com"
 
 // messageID 生成唯一 Message-ID；网易、QQ 等收件侧对缺少 Date/Message-ID 的
 // 邮件更容易判为垃圾邮件，取随机失败时退化为纳秒时间戳。
@@ -113,24 +110,23 @@ func authenticate(client *smtp.Client, host, user, pass, mode string) error {
 	return client.Auth(smtp.PlainAuth("", user, pass, host))
 }
 
-// parseCC 解析抄送地址：支持英文/中文逗号或分号分隔，留空时用 DefaultCC；
-// 与收件人相同的地址自动跳过，避免重复投递。
-func parseCC(raw string, tos []*mail.Address) ([]*mail.Address, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		raw = DefaultCC
-	}
-	raw = strings.NewReplacer("；", ",", ";", ",").Replace(raw)
-	list, e := mail.ParseAddressList(raw)
-	if e != nil {
-		return nil, errors.New("抄送地址格式错误")
-	}
-	out := make([]*mail.Address, 0, len(list))
+// parseCCEmails 解析「邮件收件人」配置里的抄送地址（Delivery.Cc）。
+// 与主送相同的地址自动跳过，避免重复投递；地址为空则没有抄送。
+func parseCCEmails(list []string, tos []*mail.Address) ([]*mail.Address, error) {
 	seen := map[string]bool{}
 	for _, t := range tos {
 		seen[strings.ToLower(t.Address)] = true
 	}
-	for _, a := range list {
+	out := make([]*mail.Address, 0, len(list))
+	for _, raw := range list {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		a, e := mail.ParseAddress(raw)
+		if e != nil {
+			return nil, errors.New("抄送地址格式错误")
+		}
 		key := strings.ToLower(a.Address)
 		if seen[key] {
 			continue
@@ -163,12 +159,12 @@ func (s *SMTP) Send(ctx context.Context, ch model.Channel, d model.Delivery, _ u
 	if e != nil || len(tos) == 0 {
 		return errors.New("收件人格式错误")
 	}
-	cc, e := parseCC(Text(ch.Config, "cc"), tos)
+	cc, e := parseCCEmails(d.Cc, tos)
 	if e != nil {
 		return e
 	}
 	if d.Test {
-		// 手动测试只发本人，不抄送 ops@example.com
+		// 手动测试只发本人，不带收件人配置里的抄送
 		cc = nil
 	}
 	html := Text(ch.Config, "html_template")

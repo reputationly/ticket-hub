@@ -297,11 +297,10 @@ func TestResolveTLS(t *testing.T) {
 	}
 }
 
-// 邮件渠道抄送：默认抄到 ops@example.com，可配置多个（逗号/分号分隔），
-// 收件人自己、重复地址不重复投递。
+// 邮件抄送：由「邮件收件人」配置写入 Delivery.Cc；没有配置就不抄送（不再默认 CC support_e）。
 func TestSMTPCC(t *testing.T) {
 	ctx := context.Background()
-	t.Run("默认抄送", func(t *testing.T) {
+	t.Run("没有 Cc 不抄送", func(t *testing.T) {
 		f := startFakeSMTP(t, fakeOpts{mode: "none", mechs: "PLAIN LOGIN"})
 		host, port, _ := net.SplitHostPort(f.addr)
 		cfg := map[string]any{"host": host, "port": port, "from": "from@example.com", "tls": "none"}
@@ -309,27 +308,24 @@ func TestSMTPCC(t *testing.T) {
 			t.Fatal(e)
 		}
 		msg := <-f.messages
-		if !strings.Contains(msg, "Cc: <ops@example.com>") {
-			t.Fatalf("邮件头缺默认抄送：%s", msg)
-		}
 		rcpts := <-f.rcpts
-		if len(rcpts) != 2 || !strings.Contains(strings.Join(rcpts, ","), "ops@example.com") {
-			t.Fatalf("RCPT 缺抄送：%v", rcpts)
+		if strings.Contains(msg, "Cc:") || len(rcpts) != 1 {
+			t.Fatalf("没有配置抄送不应有 Cc：rcpts=%v %s", rcpts, msg)
 		}
 	})
 
-	t.Run("可配置多个", func(t *testing.T) {
+	t.Run("Cc 去重并跳过主送", func(t *testing.T) {
 		f := startFakeSMTP(t, fakeOpts{mode: "none", mechs: "PLAIN LOGIN"})
 		host, port, _ := net.SplitHostPort(f.addr)
-		cfg := map[string]any{"host": host, "port": port, "from": "from@example.com", "tls": "none",
-			"cc": "a@example.com, b@example.com；A@example.com; to@example.com"}
-		if e := (&SMTP{f.tls}).Send(ctx, model.Channel{Config: cfg}, model.Delivery{Email: "to@example.com", Title: "工单提醒", Content: "内容"}, 0); e != nil {
+		cfg := map[string]any{"host": host, "port": port, "from": "from@example.com", "tls": "none"}
+		d := model.Delivery{Email: "to@example.com", Title: "工单提醒", Content: "内容", Cc: []string{"a@example.com", "b@example.com", "A@example.com", "to@example.com"}}
+		if e := (&SMTP{f.tls}).Send(ctx, model.Channel{Config: cfg}, d, 0); e != nil {
 			t.Fatal(e)
 		}
 		msg := <-f.messages
 		rcpts := <-f.rcpts
 		if len(rcpts) != 3 {
-			t.Fatalf("应投递给 to+a+b（去重、跳过收件人），实际=%v", rcpts)
+			t.Fatalf("应投递给 to+a+b（去重、跳过主送），实际=%v", rcpts)
 		}
 		if strings.Contains(msg, "Cc: <to@example.com>") || !strings.Contains(msg, "a@example.com") || !strings.Contains(msg, "b@example.com") {
 			t.Fatalf("Cc 头不符：%s", msg)
@@ -338,8 +334,8 @@ func TestSMTPCC(t *testing.T) {
 
 	t.Run("地址非法要报错", func(t *testing.T) {
 		s := &SMTP{}
-		cfg := map[string]any{"host": "127.0.0.1", "port": "1", "from": "from@example.com", "cc": "not-an-email"}
-		if e := s.Send(ctx, model.Channel{Config: cfg}, model.Delivery{Email: "to@example.com"}, 0); e == nil || !strings.Contains(e.Error(), "抄送") {
+		cfg := map[string]any{"host": "127.0.0.1", "port": "1", "from": "from@example.com", "tls": "none"}
+		if e := s.Send(ctx, model.Channel{Config: cfg}, model.Delivery{Email: "to@example.com", Cc: []string{"not-an-email"}}, 0); e == nil || !strings.Contains(e.Error(), "抄送") {
 			t.Fatalf("错误=%v", e)
 		}
 	})
@@ -349,8 +345,8 @@ func TestSMTPCC(t *testing.T) {
 func TestSMTPTestDeliverySkipsCC(t *testing.T) {
 	f := startFakeSMTP(t, fakeOpts{mode: "none", mechs: "PLAIN LOGIN"})
 	host, port, _ := net.SplitHostPort(f.addr)
-	cfg := map[string]any{"host": host, "port": port, "from": "from@example.com", "tls": "none", "cc": "ops@example.com"}
-	if e := (&SMTP{f.tls}).Send(context.Background(), model.Channel{Config: cfg}, model.Delivery{Email: "to@example.com", Title: "测试", Content: "c", Test: true}, 0); e != nil {
+	cfg := map[string]any{"host": host, "port": port, "from": "from@example.com", "tls": "none"}
+	if e := (&SMTP{f.tls}).Send(context.Background(), model.Channel{Config: cfg}, model.Delivery{Email: "to@example.com", Title: "测试", Content: "c", Test: true, Cc: []string{"ops@example.com"}}, 0); e != nil {
 		t.Fatal(e)
 	}
 	msg := <-f.messages
@@ -364,8 +360,8 @@ func TestSMTPTestDeliverySkipsCC(t *testing.T) {
 func TestSMTPMultiTo(t *testing.T) {
 	f := startFakeSMTP(t, fakeOpts{mode: "none", mechs: "PLAIN LOGIN"})
 	host, port, _ := net.SplitHostPort(f.addr)
-	cfg := map[string]any{"host": host, "port": port, "from": "from@example.com", "tls": "none", "cc": "ops@example.com"}
-	if e := (&SMTP{f.tls}).Send(context.Background(), model.Channel{Config: cfg}, model.Delivery{Email: "a@example.com, b@example.com", Title: "T", Content: "c"}, 0); e != nil {
+	cfg := map[string]any{"host": host, "port": port, "from": "from@example.com", "tls": "none"}
+	if e := (&SMTP{f.tls}).Send(context.Background(), model.Channel{Config: cfg}, model.Delivery{Email: "a@example.com, b@example.com", Title: "T", Content: "c", Cc: []string{"ops@example.com"}}, 0); e != nil {
 		t.Fatal(e)
 	}
 	msg := <-f.messages

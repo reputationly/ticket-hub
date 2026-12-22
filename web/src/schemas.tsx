@@ -40,7 +40,7 @@ export interface Field {
 export interface Column {
   key: string;
   label: string;
-  format?: "time" | "status" | "bool" | "json" | "channel";
+  format?: "time" | "status" | "bool" | "json" | "channel" | "recipient";
 }
 export interface Resource {
   key: string;
@@ -133,12 +133,6 @@ const channelFields: Field[] = [
     type: "json",
     hint: '例如 {"name":"title","state":"status"}',
     show: (d) => d.type === "sms_aliyun",
-  },
-  {
-    name: "config.cc",
-    label: "抄送邮箱（CC）",
-    hint: "收到告警后同步抄送，多个用逗号分隔；留空默认 ops@example.com",
-    show: (d) => d.type === "email",
   },
   {
     name: "config.host",
@@ -658,6 +652,33 @@ export const resources: Resource[] = [
     columns: [
       { key: "name", label: "字段名" },
       { key: "value", label: "内容" },
+      { key: "updated_at", label: "更新时间", format: "time" },
+    ],
+  },
+  {
+    key: "email-recipients",
+    title: "邮件收件人",
+    description: "邮件通知固定收件人：主送追加在所有订阅者之后，抄送放 Cc；可逐条配置主送或抄送。",
+    icon: <MailOutlined />,
+    endpoint: "/admin/email-recipients",
+    paged: false,
+    defaults: { email: "", kind: "cc" },
+    fields: [
+      { name: "email", label: "邮箱地址", required: true },
+      {
+        name: "kind",
+        label: "类型",
+        type: "select",
+        required: true,
+        options: [
+          { value: "to", label: "主送（To）— 追加在订阅者之后" },
+          { value: "cc", label: "抄送（Cc）" },
+        ],
+      },
+    ],
+    columns: [
+      { key: "email", label: "邮箱地址" },
+      { key: "kind", label: "类型", format: "recipient" },
       { key: "updated_at", label: "更新时间", format: "time" },
     ],
   },

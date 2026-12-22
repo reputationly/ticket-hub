@@ -625,3 +625,37 @@ func TestDispatchIncludesUpstreamLink(t *testing.T) {
 		t.Fatalf("邮件里没有 Bullbat 链接：\n%s", mail.Delivery.Content)
 	}
 }
+
+// 「邮件收件人」：配置的主送追加在所有订阅者之后（support_e 最后）；抄送进 Delivery.Cc，并去重。
+func TestEmailRecipientsToLastAndCc(t *testing.T) {
+	ctx := context.Background()
+	s, _ := setup(t)
+	s.Now = time.Now
+	s.PublicURL = func(context.Context) (string, error) { return "https://t.example.com", nil }
+	u1 := model.User{Username: "rec1", PasswordHash: "x", Enabled: true, Email: "rec1@example.com"}
+	u2 := model.User{Username: "rec2", PasswordHash: "x", Enabled: true, Email: "rec2@example.com"}
+	create(t, s.DB, &u1, &u2)
+	create(t, s.DB, &model.Channel{Type: "email", Name: "邮件", Enabled: true})
+	create(t, s.DB, &model.Subscription{UserID: u1.ID, Enabled: true, Channels: []string{"email"}})
+	create(t, s.DB, &model.Subscription{UserID: u2.ID, Enabled: true, Channels: []string{"email"}})
+	create(t, s.DB,
+		&model.EmailRecipient{Email: "ops@example.com", Kind: "to"},
+		&model.EmailRecipient{Email: "cc-one@example.com", Kind: "cc"},
+		&model.EmailRecipient{Email: "rec1@example.com", Kind: "cc"}, // 与订阅者重复，应跳过
+		&model.EmailRecipient{Email: "cc-four@example.com", Kind: "cc"},
+	)
+	ev := event(t, s, model.Ticket{Kind: "tickethub", UpstreamID: "RC-1", Title: "新单", Status: "待维修"})
+	if e := s.Dispatch(ctx, ev.ID); e != nil {
+		t.Fatal(e)
+	}
+	var mail model.NotifyJob
+	if e := s.DB.Where("channel_type = ? AND event_id = ?", "email", ev.ID).First(&mail).Error; e != nil {
+		t.Fatal(e)
+	}
+	if mail.Delivery.Email != "rec1@example.com, rec2@example.com, ops@example.com" {
+		t.Fatalf("主送顺序不对（support_e 应在最后）：%q", mail.Delivery.Email)
+	}
+	if len(mail.Delivery.Cc) != 2 || mail.Delivery.Cc[0] != "cc-one@example.com" || mail.Delivery.Cc[1] != "cc-four@example.com" {
+		t.Fatalf("Cc 不对：%v", mail.Delivery.Cc)
+	}
+}

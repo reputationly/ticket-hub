@@ -197,6 +197,12 @@ function Cell({ column, row }: { column: Column; row: Data }) {
       </span>
     );
   }
+  if (column.format === "recipient")
+    return (
+      <span>
+        {v === "to" ? "主送（To）" : v === "cc" ? "抄送（Cc）" : String(v)}
+      </span>
+    );
   if (column.format === "time")
     return <span className="small">{dateText(v)}</span>;
   if (column.format === "status") return <Status value={v} />;

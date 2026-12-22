@@ -43,7 +43,7 @@
 | type | config |
 | --- | --- |
 | `sms_aliyun` | `access_key_id/access_key_secret/sign_name/template_code/template_params`，映射如 `{"name":"title","state":"status"}` |
-| `email` | `host/port/username/password/from/tls/auth/html_template/cc`；tls 为 `ssl/starttls/none`（留空按端口推断），auth 为 `auto/plain/login`（网易等只支持 AUTH LOGIN），`from` 留空回落 `username`；HTML 模板使用 `.Title/.Content/.TicketID` 等 Delivery 字段并自动 HTML 转义。详见 [邮箱与 SMTP 配置](smtp.md) |
+| `email` | `host/port/username/password/from/tls/auth/html_template`；tls 为 `ssl/starttls/none`（留空按端口推断），auth 为 `auto/plain/login`（网易等只支持 AUTH LOGIN），`from` 留空回落 `username`；HTML 模板使用 `.Title/.Content/.TicketID` 等 Delivery 字段并自动 HTML 转义。详见 [邮箱与 SMTP 配置](smtp.md) |
 | `wecom_bot` | `webhook`，Markdown 正文；手机号 @ 使用补充 text 消息的 `mentioned_mobile_list`（企微 Markdown 不支持此字段），两条请求都计入限额 |
 | `feishu_bot` | `webhook/secret`，交互卡片；有 open_id 时 @，无标识时显示名字文本；可选 HMAC-SHA256 签名 |
 | `inapp` | `{}`，DB 持久消息与 cache Pub/Sub |
@@ -92,7 +92,7 @@ TEST_PG_DSN='postgres://...' TEST_REDIS_URL='redis://127.0.0.1:6379/15' go test 
 - `GET /api/me/subscription` 在没有订阅记录时默认返回 `enabled:true`；订阅关闭时前端表单置灰、测试按钮禁用。
 - `POST /api/me/subscription/test`（登录用户）按该用户**已保存订阅里勾选的提醒渠道**发一条测试通知（站内消息始终兜底）：
   标题「工单中心测试通知」、内容「这是一条测试提醒。」；每人 1 分钟限 1 次；失败会明确提示（订阅未开启、未选渠道、缺手机号/邮箱、渠道未启用）。
-- 测试通知的 `Delivery.Test=true`：**邮件渠道跳过抄送（不 CC ops@example.com）**；真实告警的邮件照常按渠道 `cc` 配置抄送。
+- 测试通知的 `Delivery.Test=true`：**邮件渠道跳过抄送**；真实告警的邮件抄送来自「邮件收件人」配置。
 - 个人订阅匹配额外过滤**终态**（已完成/已取消/已撤销/已终止/已关闭/已失败），不会因「补拉的已完成工单」发通知。
 - 首次登录防呆：用户的手机号和邮箱都为空时，前端强制弹出「完善联系方式」对话框，至少填一项才能继续使用（可退出登录）。
 - 提醒规则的「目标用户」下拉里对没有联系方式的用户标注「⚠ 未填联系方式」。
@@ -100,9 +100,9 @@ TEST_PG_DSN='postgres://...' TEST_REDIS_URL='redis://127.0.0.1:6379/15' go test 
 ## 邮件聚合（一个事件一封邮件）
 
 - 同一事件里，所有「订阅了邮件且有邮箱」的用户合并成 **一封** 邮件任务：
-  `To` = 全部订阅者的邮箱（逗号分隔、去重；没填邮箱的不在），`Cc` = 邮件渠道配置的 `cc`（默认 ops@example.com，只抄一次）
+  `To` = 全部订阅者的邮箱（逗号分隔、去重；没填邮箱的不在）＋「邮件收件人」里配置的主送（追加在最后，比如 ops@example.com），`Cc` = 「邮件收件人」里配置的抄送（与 To 去重）
 - 谁取消订阅（`subscription.enabled=false`）或没填邮箱 → 不在收件人里
-- 站内消息、阿里云短信仍按人发送；`Test=true` 的测试通知不 CC
+- 站内消息、阿里云短信仍按人发送；`Test=true` 的测试通知不带收件人配置（不抄送）
 - 验收：`notify_jobs` 里同一事件只有一条 `channel_type=email` 的记录（DedupeKey `e:<eventID>:mail:<channelID>`，UserID=0）
 
 ## 订阅自动开启与默认模板
@@ -133,3 +133,13 @@ TEST_PG_DSN='postgres://...' TEST_REDIS_URL='redis://127.0.0.1:6379/15' go test 
 - 地址基址取 `tickethub` 采集器绑定的上游账号的 `business_base`（换 IP 只需改上游账号，无需改代码）
 - 仅 tickethub 有该规则；其它工单类型（如 link_recovery）无链接时该行不显示（模板用 `{{if .UpstreamLink}}` 包裹）
 - 模板变量：`{{.UpstreamLink}}` 或 `{{.Fields.upstream_link}}`
+
+## 邮件收件人（主送 / 抄送配置，超级管理员）
+
+- 管理 → 邮件收件人：`/api/admin/email-recipients`（GET/POST/PUT/DELETE，仅管理员）；表 `email_recipients`
+- 每条 `{ email, kind }`：`kind = "to"` 为主送，`"cc"` 为抄送
+- 发邮件时：
+  - `To` = 订阅者邮箱（去重，按订阅者顺序）后**追加**配置的主送（按 id 顺序）——`ops@example.com` 配为主送后排在最后
+  - `Cc` = 配置的抄送（与 To 去重，写入 `Delivery.Cc`）
+- 邮件渠道配置里的 `config.cc` 字段**已移除**；不再有默认抄送 ops@example.com，留空即无抄送
+- 手动测试通知（`Delivery.Test=true`）不使用这些收件人

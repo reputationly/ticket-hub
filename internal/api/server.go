@@ -158,6 +158,7 @@ func NewWithUpstream(d *gorm.DB, store cache.Cache, cfg config.Config, notify *n
 	s.notificationRoutes(secured, admin)
 	s.deviceRoutes(secured)
 	s.emailFieldRoutes(admin)
+	s.emailRecipientRoutes(admin)
 	s.upstreamRoutes(admin)
 	r.NoRoute(func(c *gin.Context) {
 		if c.Request.URL.Path == "/api" || strings.HasPrefix(c.Request.URL.Path, "/api/") {

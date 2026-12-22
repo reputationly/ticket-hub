@@ -17,7 +17,7 @@ const Mask = "********"
 var secretKeys = map[string]bool{"access_key_id": true, "access_key_secret": true, "password": true, "webhook": true, "secret": true}
 var fields = map[string][]string{
 	"sms_aliyun": {"access_key_id", "access_key_secret", "sign_name", "template_code", "template_params"},
-	"email":      {"host", "port", "username", "password", "from", "tls", "auth", "html_template", "cc"},
+	"email":      {"host", "port", "username", "password", "from", "tls", "auth", "html_template"},
 	"wecom_bot":  {"webhook"}, "feishu_bot": {"webhook", "secret"}, "inapp": {},
 }
 
@@ -136,11 +136,6 @@ func Prepare(cipher *crypto.Cipher, ch model.Channel, old *model.Channel) (model
 		port, e := strconv.Atoi(Text(cfg, "port"))
 		if e != nil || port < 1 || port > 65535 {
 			return ch, errors.New("SMTP 端口不正确")
-		}
-		if cc := strings.TrimSpace(Text(cfg, "cc")); cc != "" {
-			if _, e := mail.ParseAddressList(strings.NewReplacer("；", ",", ";", ",").Replace(cc)); e != nil {
-				return ch, errors.New("抄送邮箱格式错误")
-			}
 		}
 		if strings.ContainsAny(Text(cfg, "host"), "\r\n/ ") {
 			return ch, errors.New("SMTP 主机不正确")

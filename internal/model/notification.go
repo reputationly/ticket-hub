@@ -92,12 +92,14 @@ type Notification struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 type Delivery struct {
-	UserID         uint              `json:"user_id"`
-	TicketID       uint              `json:"ticket_id"`
-	Title          string            `json:"title"`
-	Content        string            `json:"content"`
-	Phone          string            `json:"phone"`
-	Email          string            `json:"email"`
+	UserID   uint   `json:"user_id"`
+	TicketID uint   `json:"ticket_id"`
+	Title    string `json:"title"`
+	Content  string `json:"content"`
+	Phone    string `json:"phone"`
+	Email    string `json:"email"`
+	// Cc 是「邮件收件人」配置里类型=抄送的地址（由 dispatch 填）；测试通知不使用。
+	Cc             []string          `json:"cc,omitempty"`
 	OpenID         string            `json:"open_id"`
 	MentionMobiles []string          `json:"mention_mobiles"`
 	MentionOpenIDs []string          `json:"mention_open_ids"`
