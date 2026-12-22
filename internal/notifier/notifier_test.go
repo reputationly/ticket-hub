@@ -524,8 +524,8 @@ func TestEmailAppendsCustomFields(t *testing.T) {
 	create(t, s.DB, &u)
 	create(t, s.DB, &model.Channel{Type: "email", Name: "邮件", Enabled: true})
 	create(t, s.DB, &model.Subscription{UserID: u.ID, Enabled: true, Channels: []string{"email"}})
-	f1 := model.EmailField{Name: "报道方式", Value: "代报"}
-	f2 := model.EmailField{Name: "报单人姓名", Value: "测试用户"}
+	f1 := model.EmailField{Name: "自定义字段A", Value: "值A"}
+	f2 := model.EmailField{Name: "自定义字段B", Value: "值B"}
 	create(t, s.DB, &f1, &f2)
 
 	ev := event(t, s, model.Ticket{Kind: "tickethub", UpstreamID: "EF-1", Title: "自定义字段测试", Status: "待维修"})
@@ -538,18 +538,18 @@ func TestEmailAppendsCustomFields(t *testing.T) {
 		t.Fatalf("邮件任务=%d", len(mails))
 	}
 	content := mails[0].Delivery.Content
-	if !strings.Contains(content, "报道方式：代报") || !strings.Contains(content, "报单人姓名：测试用户") {
+	if !strings.Contains(content, "自定义字段A：值A") || !strings.Contains(content, "自定义字段B：值B") {
 		t.Fatalf("新邮件未包含自定义字段：%s", content)
 	}
 	var inapp model.NotifyJob
 	s.DB.Where("channel_type = ? AND event_id = ?", "inapp", ev.ID).First(&inapp)
-	if strings.Contains(inapp.Delivery.Content, "报道方式") {
+	if strings.Contains(inapp.Delivery.Content, "自定义字段A") {
 		t.Fatal("站内消息不应包含自定义邮箱字段")
 	}
 
 	// 管理员改字段名和内容 → 下一封邮件用新值（顺序仍按 id）
-	s.DB.Model(&model.EmailField{}).Where("id = ?", f1.ID).Updates(map[string]any{"name": "报送方式", "value": "现场代报"})
-	s.DB.Model(&model.EmailField{}).Where("id = ?", f2.ID).Updates(map[string]any{"value": "测试用户（工程师）"})
+	s.DB.Model(&model.EmailField{}).Where("id = ?", f1.ID).Updates(map[string]any{"name": "自定义字段A改", "value": "值A改"})
+	s.DB.Model(&model.EmailField{}).Where("id = ?", f2.ID).Updates(map[string]any{"value": "值B改"})
 	ev2 := event(t, s, model.Ticket{Kind: "tickethub", UpstreamID: "EF-2", Title: "自定义字段测试2", Status: "待维修"})
 	if e := s.Dispatch(ctx, ev2.ID); e != nil {
 		t.Fatal(e)
@@ -560,7 +560,7 @@ func TestEmailAppendsCustomFields(t *testing.T) {
 		t.Fatalf("第二封邮件任务=%d", len(mails2))
 	}
 	c2 := mails2[0].Delivery.Content
-	if !strings.Contains(c2, "报送方式：现场代报") || !strings.Contains(c2, "报单人姓名：测试用户（工程师）") || strings.Contains(c2, "报道方式：代报") {
+	if !strings.Contains(c2, "自定义字段A改：值A改") || !strings.Contains(c2, "自定义字段B：值B改") || strings.Contains(c2, "自定义字段A：值A") {
 		t.Fatalf("修改后邮件内容没更新：%s", c2)
 	}
 }
@@ -626,7 +626,7 @@ func TestDispatchIncludesUpstreamLink(t *testing.T) {
 	}
 }
 
-// 「邮件收件人」：配置的主送追加在所有订阅者之后（support_e 最后）；抄送进 Delivery.Cc，并去重。
+// 「邮件收件人」：配置的主送追加在所有订阅者之后（ops@example.com 最后）；抄送进 Delivery.Cc，并去重。
 func TestEmailRecipientsToLastAndCc(t *testing.T) {
 	ctx := context.Background()
 	s, _ := setup(t)
@@ -642,7 +642,7 @@ func TestEmailRecipientsToLastAndCc(t *testing.T) {
 		&model.EmailRecipient{Email: "ops@example.com", Kind: "to"},
 		&model.EmailRecipient{Email: "cc-one@example.com", Kind: "cc"},
 		&model.EmailRecipient{Email: "rec1@example.com", Kind: "cc"}, // 与订阅者重复，应跳过
-		&model.EmailRecipient{Email: "cc-four@example.com", Kind: "cc"},
+		&model.EmailRecipient{Email: "cc-two@example.com", Kind: "cc"},
 	)
 	ev := event(t, s, model.Ticket{Kind: "tickethub", UpstreamID: "RC-1", Title: "新单", Status: "待维修"})
 	if e := s.Dispatch(ctx, ev.ID); e != nil {
@@ -653,9 +653,9 @@ func TestEmailRecipientsToLastAndCc(t *testing.T) {
 		t.Fatal(e)
 	}
 	if mail.Delivery.Email != "rec1@example.com, rec2@example.com, ops@example.com" {
-		t.Fatalf("主送顺序不对（support_e 应在最后）：%q", mail.Delivery.Email)
+		t.Fatalf("主送顺序不对（ops@example.com 应在最后）：%q", mail.Delivery.Email)
 	}
-	if len(mail.Delivery.Cc) != 2 || mail.Delivery.Cc[0] != "cc-one@example.com" || mail.Delivery.Cc[1] != "cc-four@example.com" {
+	if len(mail.Delivery.Cc) != 2 || mail.Delivery.Cc[0] != "cc-one@example.com" || mail.Delivery.Cc[1] != "cc-two@example.com" {
 		t.Fatalf("Cc 不对：%v", mail.Delivery.Cc)
 	}
 }

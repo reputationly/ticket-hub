@@ -136,7 +136,7 @@ export function Profile() {
                       type="info"
                       showIcon
                       style={{ marginBottom: 16 }}
-                      message="提示：测试通知只发送给你本人，不会抄送 ops@example.com。收到真实工单时，邮件会自动同步抄送到 ops@example.com。"
+                      message="提示：测试通知只发送给你本人，不会发给「邮件收件人」里配置的额外收件人。收到真实工单时，邮件会按「邮件收件人」配置发送给额外的主送/抄送。"
                     />
                     <Form.Item
                       name="enabled"

@@ -297,7 +297,7 @@ func TestResolveTLS(t *testing.T) {
 	}
 }
 
-// 邮件抄送：由「邮件收件人」配置写入 Delivery.Cc；没有配置就不抄送（不再默认 CC support_e）。
+// 邮件抄送：由「邮件收件人」配置写入 Delivery.Cc；没有配置就不抄送（不再默认 CC ops@example.com）。
 func TestSMTPCC(t *testing.T) {
 	ctx := context.Background()
 	t.Run("没有 Cc 不抄送", func(t *testing.T) {
@@ -367,7 +367,7 @@ func TestSMTPMultiTo(t *testing.T) {
 	msg := <-f.messages
 	rcpts := <-f.rcpts
 	if len(rcpts) != 3 {
-		t.Fatalf("应发给 a、b、support_e 三人：%v", rcpts)
+		t.Fatalf("应发给 a、b、ops@example.com 三人：%v", rcpts)
 	}
 	if !strings.Contains(msg, "To: <a@example.com>, <b@example.com>") || !strings.Contains(msg, "Cc: <ops@example.com>") {
 		t.Fatalf("To/Cc 头不对：%s", msg)

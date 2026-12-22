@@ -559,7 +559,7 @@ export const resources: Resource[] = [
     description: "将重要变化送达正确的地方。密钥加密保存，支持独立测试。",
     icon: <NotificationOutlined />,
     endpoint: "/admin/channels",
-    defaults: { enabled: true, type: "inapp", config: { cc: "ops@example.com" } },
+    defaults: { enabled: true, type: "inapp", config: {} },
     fields: [
       name,
       {

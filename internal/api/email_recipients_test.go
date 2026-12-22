@@ -22,9 +22,9 @@ func TestEmailRecipientAdminCRUD(t *testing.T) {
 	id := responseID(t, w)
 	// 校验
 	status(t, request(t, f.router, "POST", "/api/admin/email-recipients", `{"email":"bad-email","kind":"cc"}`, admin), 400)
-	status(t, request(t, f.router, "POST", "/api/admin/email-recipients", `{"email":"a@huawei.com","kind":"bcc"}`, admin), 400)
+	status(t, request(t, f.router, "POST", "/api/admin/email-recipients", `{"email":"a@example.com","kind":"bcc"}`, admin), 400)
 	// 重复邮箱
-	status(t, request(t, f.router, "POST", "/api/admin/email-recipients", `{"email":"SUPPORT_E@huawei.com","kind":"cc"}`, admin), 409)
+	status(t, request(t, f.router, "POST", "/api/admin/email-recipients", `{"email":"OPS@example.com","kind":"cc"}`, admin), 409)
 
 	// 新增抄送
 	w = request(t, f.router, "POST", "/api/admin/email-recipients", `{"email":"cc-one@example.com","kind":"cc"}`, admin)
@@ -42,7 +42,7 @@ func TestEmailRecipientAdminCRUD(t *testing.T) {
 	status(t, request(t, f.router, "DELETE", "/api/admin/email-recipients/"+strconv.FormatUint(uint64(cid), 10), "", admin), 200)
 	w = request(t, f.router, "GET", "/api/admin/email-recipients", "", admin)
 	status(t, w, 200)
-	if strings.Contains(w.Body.String(), "linhaizhen") || !strings.Contains(w.Body.String(), "ops@example.com") {
+	if strings.Contains(w.Body.String(), "cc-one@example.com") || !strings.Contains(w.Body.String(), "ops@example.com") {
 		t.Fatal(w.Body.String())
 	}
 	var auditCount int64
