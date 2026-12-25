@@ -294,7 +294,7 @@ func (d Dora) Bind(ctx context.Context, s *Session) error {
 	}
 	if authURL == "" {
 		// 直接 200，说明业务站已经认这个会话，不用兑换
-		return nil
+		return d.ensureCompany(ctx, s)
 	}
 	codeURL, e := d.redirectTarget(ctx, s, authURL)
 	if e != nil {
@@ -315,6 +315,93 @@ func (d Dora) Bind(ctx context.Context, s *Session) error {
 	}
 	u, _ := url.Parse(base)
 	slog.Info("OIDC 兑换完成", "business", base, "final_status", resp.StatusCode, "set_cookie", cookieNames(resp), "jar", jarNames(s, u))
+	return d.ensureCompany(ctx, s)
+}
+
+type doraCompany struct {
+	Name  string   `json:"name"`
+	Label string   `json:"label"`
+	Apps  []string `json:"apps"`
+}
+
+type doraTenant struct {
+	Relations []json.RawMessage `json:"relations"`
+	Companies []doraCompany     `json:"companies"`
+}
+
+// ensureCompany 选择当前公司（租户）。邮箱验证码 OIDC 登录后的 session 没有公司上下文，
+// relations（内嵌 roles）为空，所有业务接口都会 403“您没有执行该操作的权限”。
+// 前端「切换公司」的请求是 PUT /accounts/v2/user_tenant {"company_label": label}。
+func (d Dora) ensureCompany(ctx context.Context, s *Session) error {
+	base := strings.TrimRight(s.Account.BusinessBase, "/")
+	if base == "" {
+		return nil
+	}
+	read := func() (doraTenant, error) {
+		var out doraTenant
+		req, e := http.NewRequestWithContext(ctx, http.MethodGet, base+"/accounts/v2/user_tenant", nil)
+		if e != nil {
+			return out, e
+		}
+		resp, e := s.Client.Do(req)
+		if e != nil {
+			return out, errors.New("Dora 租户信息请求失败")
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return out, fmt.Errorf("Dora 租户信息返回 HTTP %d", resp.StatusCode)
+		}
+		if e = json.Unmarshal(raw, &out); e != nil {
+			return out, errors.New("Dora 租户信息不是有效 JSON")
+		}
+		return out, nil
+	}
+	tenant, e := read()
+	if e != nil {
+		return e
+	}
+	if len(tenant.Relations) > 0 {
+		return nil
+	}
+	label := ""
+	for _, c := range tenant.Companies {
+		for _, app := range c.Apps {
+			if app == "dora" && label == "" {
+				label = c.Label
+			}
+		}
+	}
+	if label == "" && len(tenant.Companies) > 0 {
+		label = tenant.Companies[0].Label
+	}
+	if label == "" {
+		return errors.New("Dora 账号未关联公司，无法选择租户")
+	}
+	data, _ := json.Marshal(map[string]string{"company_label": label})
+	req, e := http.NewRequestWithContext(ctx, http.MethodPut, base+"/accounts/v2/user_tenant", bytes.NewReader(data))
+	if e != nil {
+		return e
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, e := s.Client.Do(req)
+	if e != nil {
+		return errors.New("Dora 选择公司请求失败")
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("Dora 选择公司返回 HTTP %d", resp.StatusCode)
+	}
+	tenant, e = read()
+	if e != nil {
+		return e
+	}
+	if len(tenant.Relations) == 0 {
+		return errors.New("Dora 选择公司后仍没有可用权限")
+	}
+	slog.Info("Dora 已选择公司", "company", label)
 	return nil
 }
 

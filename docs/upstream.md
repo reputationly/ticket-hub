@@ -57,6 +57,11 @@ IMAP 与 SMTP 共用用户名和授权码；`tls/smtp_tls` 为 `ssl/starttls/non
 - 验码（已实测存在）：`POST {iam_base}/api/v1/login/account/code`，body `{code,token,account_type}`；
   错误码 `10205` = 验证码无效。
 - 业务地址：`business_base = https://idc-service.bytedance.com`，`check_url` 留空即用列表接口探活。
+- **OIDC 后要选择公司**：邮箱验证码 OIDC 登录出的 session 默认没有当前公司，`GET /accounts/v2/user_tenant` 的
+  `relations`（内嵌 roles）为空，业务接口全 403「您没有执行该操作的权限」。绑定完成后自动调用
+  `PUT /accounts/v2/user_tenant {"company_label":"<公司 label>"}`（等价于页面右上角「切换公司」；优先选 apps 含 `dora` 的公司）。
+  选中后 `relations` 有 1 条（如 4 个 `dc_netop_*` 角色），`job/search` 从 403 变 200。
+- 登录 Cookie 需要业务域的 `sessionid`（HttpOnly）和 `DORA_REGION=cn`。
 - 使用 Cookie Jar 和 `csrftoken`→`X-CSRFToken`。Cookie Jar 与 challenge 均加密落库；Redis/内存缓存 Cookie 加密副本一小时，手填验证码通过加密的短期缓存传给正在持锁的流程。
 - **仍待确认**：验码成功后 IAM 的 SSO Cookie 是否带 `Domain=.bytedance.net`。若只写在 `dora.iam.bytedance.com` 主机上，
   idc-service 仍会 401，需要在验码后补一次 OIDC 兑换（`/oidc/v1/authorize?...` → `https://idc-service.bytedance.com/accounts/login/?code=...`）。

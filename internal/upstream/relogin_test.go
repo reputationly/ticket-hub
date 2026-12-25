@@ -47,6 +47,12 @@ func TestAutoReloginAfterExpiry(t *testing.T) {
 			}
 			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "ok", Path: "/", MaxAge: 3600})
 			_, _ = w.Write([]byte(`{}`))
+		case r.URL.Path == "/accounts/v2/user_tenant":
+			if c, e := r.Cookie("sid"); e != nil || c.Value != "ok" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"relations":[{}],"companies":[]}`))
 		case strings.HasPrefix(r.URL.Path, JobSearchPath):
 			if c, e := r.Cookie("sid"); e != nil || c.Value != "ok" {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -214,9 +220,29 @@ func TestCheckUsesDerivedProbe(t *testing.T) {
 
 // OIDC 兑换：业务站的会话必须走一遍 authorize 回跳才建立。
 func TestDoraBindExchange(t *testing.T) {
-	var sawAuthorize, sawCallback bool
+	var sawAuthorize, sawCallback, sawSwitch bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/accounts/v2/user_tenant":
+			if c, e := r.Cookie("business_session"); e != nil || c.Value != "ok" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			if r.Method == http.MethodPut {
+				var body map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				if body["company_label"] != "syscloud53" {
+					t.Errorf("company_label=%q", body["company_label"])
+				}
+				sawSwitch = true
+				_, _ = w.Write([]byte(`{}`))
+				return
+			}
+			if sawSwitch {
+				_, _ = w.Write([]byte(`{"relations":[{"roles":[{"code":"dc_netop_member"}]}],"companies":[]}`))
+			} else {
+				_, _ = w.Write([]byte(`{"relations":[],"companies":[{"label":"syscloud53","name":"syscloud53","apps":["dora"]}]}`))
+			}
 		case "/accounts/login/":
 			if r.URL.Query().Get("code") == "" {
 				// 未登录时把浏览器送到 IAM 的 authorize
@@ -258,6 +284,9 @@ func TestDoraBindExchange(t *testing.T) {
 	}
 	if !sawAuthorize || !sawCallback {
 		t.Fatalf("授权流程未走完：authorize=%v callback=%v", sawAuthorize, sawCallback)
+	}
+	if !sawSwitch {
+		t.Fatal("OIDC 登录后没有选择公司（session 没有 roles，业务接口会 403）")
 	}
 	// 兑换后业务站探活应通过
 	if e = (Dora{}).Check(context.Background(), s); e != nil {
