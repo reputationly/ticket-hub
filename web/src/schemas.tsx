@@ -506,6 +506,7 @@ export const resources: Resource[] = [
       { key: "mock", label: "模拟模式", format: "bool" },
       { key: "interval_seconds", label: "间隔 / 秒" },
       { key: "last_success_at", label: "最后成功", format: "time" },
+      { key: "last_reconcile_at", label: "最后对账", format: "time" },
       { key: "last_error", label: "最后错误" },
     ],
   },

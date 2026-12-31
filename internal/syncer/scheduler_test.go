@@ -106,10 +106,12 @@ type fakeCollector struct {
 	calls   int
 	err     error
 	expired bool
+	since   []time.Time
 }
 
-func (f *fakeCollector) List(context.Context, *upstream.Session, time.Time) ([]collector.RawTicket, error) {
+func (f *fakeCollector) List(_ context.Context, _ *upstream.Session, since time.Time) ([]collector.RawTicket, error) {
 	f.calls++
+	f.since = append(f.since, since)
 	if f.expired && f.calls == 1 {
 		return nil, upstream.ErrSession
 	}
@@ -217,5 +219,55 @@ func TestSyncErrorDetailAndLockSkip(t *testing.T) {
 	s.DB.First(&cfg, "kind = ?", "tickethub")
 	if cfg.Failures != 1 {
 		t.Fatalf("锁冲突不应累计 failures：%d", cfg.Failures)
+	}
+}
+
+// 回看窗口：增量 since 必须是「上次成功 - 5 分钟」，否则上游晚可见的更新会被 break 跳过。
+// 定期全量对账：last_reconcile_at 满 1 小时后 since 置零，成功后写入新的 last_reconcile_at。
+func TestSyncLookbackAndReconcile(t *testing.T) {
+	s, _ := fixture(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return now }
+	s.Upstream = &fakeAccounts{}
+	impl := &fakeCollector{Stub: collector.Stub{Type: "tickethub"}}
+	s.Registry.Register(impl)
+	lastSuccess := now.Add(-10 * time.Minute)
+	if e := s.DB.Model(&model.Collector{}).Where("kind = ?", "tickethub").Updates(map[string]any{
+		"enabled": true, "upstream_account_id": 1,
+		"last_success_at": lastSuccess, "last_reconcile_at": now.Add(-2 * time.Hour),
+		"next_run_at": nil,
+	}).Error; e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.Sync(ctx, "tickethub", "manual"); e != nil {
+		t.Fatal(e)
+	}
+	if len(impl.since) != 1 || !impl.since[0].IsZero() {
+		t.Fatalf("到期应全量对账（since=0）：%v", impl.since)
+	}
+	var cfg model.Collector
+	if e := s.DB.First(&cfg, "kind = ?", "tickethub").Error; e != nil {
+		t.Fatal(e)
+	}
+	if cfg.LastReconcileAt == nil || !cfg.LastReconcileAt.Equal(now) {
+		t.Fatalf("成功后应记录 last_reconcile_at=%v，实际 %v", now, cfg.LastReconcileAt)
+	}
+	// 还没到下一次对账：走增量，且 since 回看 5 分钟。
+	s.DB.Model(&model.Collector{}).Where("kind = ?", "tickethub").Update("next_run_at", nil)
+	if _, e := s.Sync(ctx, "tickethub", "manual"); e != nil {
+		t.Fatal(e)
+	}
+	if len(impl.since) != 2 || !impl.since[1].Equal(now.Add(-SyncLookback)) {
+		t.Fatalf("增量 since 应为 %v，实际 %v", now.Add(-SyncLookback), impl.since)
+	}
+	// 到点后再次全量对账。
+	now = now.Add(ReconcileEvery)
+	s.DB.Model(&model.Collector{}).Where("kind = ?", "tickethub").Update("next_run_at", nil)
+	if _, e := s.Sync(ctx, "tickethub", "manual"); e != nil {
+		t.Fatal(e)
+	}
+	if len(impl.since) != 3 || !impl.since[2].IsZero() {
+		t.Fatalf("满 1 小时应再次全量对账（since=0）：%v", impl.since)
 	}
 }

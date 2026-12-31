@@ -78,6 +78,7 @@ type Collector struct {
 	Timezone            string         `json:"timezone"`
 	Filters             map[string]any `json:"filters" gorm:"serializer:json;type:text"`
 	LastSuccessAt       *time.Time     `json:"last_success_at"`
+	LastReconcileAt     *time.Time     `json:"last_reconcile_at"`
 	LastError           string         `json:"last_error"`
 	Failures            int            `json:"failures"`
 	NextRunAt           *time.Time     `json:"next_run_at" gorm:"index"`

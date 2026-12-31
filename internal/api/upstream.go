@@ -523,6 +523,7 @@ func (s *Server) putCollector(c *gin.Context) {
 		}
 	}
 	req.LastSuccessAt = old.LastSuccessAt
+	req.LastReconcileAt = old.LastReconcileAt
 	req.LastError = old.LastError
 	req.Failures = 0
 	req.NextRunAt = nil

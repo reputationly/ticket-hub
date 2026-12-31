@@ -38,6 +38,15 @@ func New(d *gorm.DB, c cache.Cache, r *collector.Registry, u Accounts, t *ticket
 
 var ErrDebounced = errors.New("三秒内重复触发已合并")
 
+const (
+	// SyncLookback 增量同步回看窗口：上游 update_time 的列表可见性有延迟，
+	// 严格从「上次成功完成时间」之后取，会把刚可见但 update_time 更早的更新永久跳过。
+	// 回看窗口内重复拉到的工单由 Upsert 的 hash 去重，不会重复产生事件/通知。
+	SyncLookback = 5 * time.Minute
+	// ReconcileEvery 定期全量对账：since 置零，全量翻列表兜住回看窗口也覆盖不到的漏单。
+	ReconcileEvery = time.Hour
+)
+
 func (s *Scheduler) Trigger(ctx context.Context, kind, source string) error {
 	var cfg model.Collector
 	if e := s.DB.WithContext(ctx).First(&cfg, "kind = ?", kind).Error; e != nil {
@@ -162,9 +171,11 @@ func (s *Scheduler) Sync(ctx context.Context, kind, source string) (model.SyncLo
 		}
 	}
 	var rows []collector.RawTicket
+	// 到期就做全量对账（since=0）；其余轮次是带 5 分钟回看看重叠窗口的增量。
+	reconcile := cfg.LastReconcileAt == nil || now.Sub(*cfg.LastReconcileAt) >= ReconcileEvery
 	since := time.Time{}
-	if cfg.LastSuccessAt != nil {
-		since = *cfg.LastSuccessAt
+	if !reconcile && cfg.LastSuccessAt != nil {
+		since = cfg.LastSuccessAt.Add(-SyncLookback)
 	}
 	if e == nil {
 		rows, e = impl.List(ctx, session, since)
@@ -230,6 +241,9 @@ func (s *Scheduler) Sync(ctx context.Context, kind, source string) (model.SyncLo
 		values["last_error"] = ""
 		values["failures"] = 0
 		values["last_success_at"] = finished
+		if reconcile {
+			values["last_reconcile_at"] = finished
+		}
 	}
 	values["next_run_at"] = next
 	safe, stop := context.WithTimeout(context.Background(), 5*time.Second)

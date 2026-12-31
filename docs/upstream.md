@@ -146,7 +146,9 @@ IMAP 与 SMTP 共用用户名和授权码；`tls/smtp_tls` 为 `ssl/starttls/non
 
 预注册：tickethub 代维工单、link_recovery 链路恢复（其余 14 个早期占位 kind 已清理，不再预注册）。
 
-Collector 提供 Kind/List/Detail/Normalize，注册表可替换真实实现；List 使用最近成功时间作为 since，Filters 通过 Session 传递。`link_recovery` 已实现真实 List、Detail 与字段映射，其余 kind 仍是 `Stub`。
+Collector 提供 Kind/List/Detail/Normalize，注册表可替换真实实现；Filters 通过 Session 传递。`link_recovery` 已实现真实 List、Detail 与字段映射，其余 kind 仍是 `Stub`。
+
+增量同步的 `since = last_success_at - 5 分钟`（回看窗口）：上游列表的 `update_time` 可见性有延迟，只取「上次成功之后」会把刚可见但 `update_time` 更早的更新被按时间截断永久跳过。窗口内重复拉到的工单靠 Upsert 的 hash 去重，不会重复产生事件。另外每 `last_reconcile_at` 满 **1 小时**做一次全量对账（`since` 置零、全量翻列表），兜住超过回看窗口的漏单。
 
 启用 kind 后，调度器每秒检查到期配置，调度、手动和邮件都调用同一 Trigger。相同 kind 三秒去抖；执行另持十二分钟锁、十一分钟超时，跨实例互斥（多实例必须共用 Redis）。不同 kind 并行执行。每次真正执行写同步日志，记录开始/结束/尝试条数/新建/变更/错误；锁冲突、禁用、去抖或退避跳过不计一次同步。List 会话失效时重新登录并重试一次；Upsert 仍负责工单和通知事件的去重。
 
